@@ -20,9 +20,51 @@ namespace PetCalendarDesktop {
         protected override void OnTextChanged(EventArgs e){base.OnTextChanged(e);Invalidate();var p=Parent as FlowPanel;if(p!=null)p.Reflow();}
         protected override void OnPaint(PaintEventArgs e){var g=e.Graphics;float s=Sc;g.Clear(Ui.C("#fffaf1"));Ui.Prepare(g);Ui.Box(g,new RectangleF(0,0,Width,Height),7*s,Ui.C("#fff0cf"),Ui.C("#ceba96"),s);Ui.Text(g,Text,TextFont,ClientRectangle,DesktopTheme.Ink,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);}
     }
-    public sealed class SettingsDialog : DialogForm {
+    internal static class ReleaseUpdates {
         const string ReleasePage="https://github.com/luke1546/PetCalendar/releases/latest";
-        static readonly HttpClient ReleaseClient=new HttpClient{Timeout=TimeSpan.FromSeconds(10)};
+        static readonly HttpClient ReleaseClient=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(10)};
+        static Task<Version> lookup;
+
+        internal static Task<Version> Check(){
+            if(lookup==null||lookup.IsCompleted)lookup=TryGetLatestVersion();
+            return lookup;
+        }
+        static async Task<Version> TryGetLatestVersion(){
+            try{return await FetchLatestVersion();}
+            catch(HttpRequestException){return null;}
+            catch(TaskCanceledException){return null;}
+            catch(InvalidDataException){return null;}
+        }
+        internal static Version ReadReleaseVersion(Uri location){
+            const string tagPath="/luke1546/PetCalendar/releases/tag/v";
+            Uri target;Version version;
+            if(location==null||!Uri.TryCreate(new Uri(ReleasePage),location,out target)||
+                target.Scheme!=Uri.UriSchemeHttps||target.Host!="github.com"||!target.IsDefaultPort||
+                !target.AbsolutePath.StartsWith(tagPath,StringComparison.OrdinalIgnoreCase)||
+                !Version.TryParse(target.AbsolutePath.Substring(tagPath.Length),out version)||version.Build<0||version.Revision>=0)
+                throw new InvalidDataException("릴리스 버전을 읽지 못했습니다.");
+            return version;
+        }
+        static async Task<Version> FetchLatestVersion(){
+            using(var request=new HttpRequestMessage(HttpMethod.Get,ReleasePage)){
+                request.Headers.UserAgent.ParseAdd("PetCalendar/"+DesktopHost.AppVersion);
+                using(var response=await ReleaseClient.SendAsync(request,HttpCompletionOption.ResponseHeadersRead)){
+                    var status=(int)response.StatusCode;
+                    if(status<300||status>=400)throw new HttpRequestException("릴리스 페이지가 버전 주소를 반환하지 않았습니다.");
+                    return ReadReleaseVersion(response.Headers.Location);
+                }
+            }
+        }
+        internal static bool OpenDownloadPage(IWin32Window owner){
+            try{Process.Start(new ProcessStartInfo(ReleasePage){UseShellExecute=true});return true;}
+            catch(System.ComponentModel.Win32Exception){
+                MessageBox.Show(owner,"브라우저를 열지 못했어요. 다운로드 주소는 아래와 같아요.\n"+ReleasePage,"업데이트 확인",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                return false;
+            }
+        }
+    }
+
+    public sealed class SettingsDialog : DialogForm {
         readonly Btn checkUpdates=Css.Button("업데이트 확인");
         readonly DesktopHost host;readonly GroupItem petGroup,keyGroup,notifyGroup,dataGroup,screenGroup;
         readonly ThemeCheckBox petsEnabled=Css.Check("데스크톱 펫 사용"),summaryEnabled=Css.Check("오늘 일정 정기 안내",12,true),chatterEnabled=Css.Check("일상 대화 사용",12,true);
@@ -122,26 +164,19 @@ namespace PetCalendarDesktop {
         async void CheckUpdates(object sender,EventArgs e){
             checkUpdates.Enabled=false;
             try {
-                const string api="https://api.github.com/repos/luke1546/PetCalendar/releases/latest";
-                using(var request=new HttpRequestMessage(HttpMethod.Get,api)){
-                    request.Headers.UserAgent.ParseAdd("PetCalendar/"+DesktopHost.AppVersion.ToString());
-                    request.Headers.Accept.ParseAdd("application/vnd.github+json");
-                    using(var response=await ReleaseClient.SendAsync(request)){
-                        response.EnsureSuccessStatusCode();
-                        var release=Codec.Object(await response.Content.ReadAsStringAsync());
-                        object value;Version latest;
-                        var tag=release.TryGetValue("tag_name",out value)?value as string:null;
-                        if(String.IsNullOrEmpty(tag)||!Version.TryParse(tag.TrimStart('v','V'),out latest)||latest.Build<0)
-                            throw new InvalidDataException("릴리스 버전을 읽지 못했습니다.");
-                        if(IsDisposed)return;
-                        var current=DesktopHost.AppVersion;
-                        if(latest<=current){MessageBox.Show(this,"최신 버전 v"+current+"을 사용 중이에요.","업데이트 확인");return;}
-                        var answer=MessageBox.Show(this,"v"+latest+" 업데이트가 있어요. 다운로드 페이지를 열까요?","업데이트 확인",MessageBoxButtons.YesNo,MessageBoxIcon.Information);
-                        if(answer==DialogResult.Yes)Process.Start(new ProcessStartInfo(ReleasePage){UseShellExecute=true});
-                    }
+                var latest=await ReleaseUpdates.Check();
+                if(IsDisposed)return;
+
+                var current=DesktopHost.AppVersion;
+                if(latest!=null&&latest<=current){
+                    MessageBox.Show(this,"최신 버전 v"+current+"을 사용 중이에요.","업데이트 확인");
+                    return;
                 }
-            }catch(Exception){
-                if(!IsDisposed)MessageBox.Show(this,"업데이트 정보를 확인하지 못했어요. 잠시 후 다시 시도해 주세요.","업데이트 확인",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                string message=latest==null
+                    ?"앱에서 업데이트를 확인하지 못했어요. 브라우저에서 최신 릴리스를 확인할까요?"
+                    :"v"+latest+" 업데이트가 있어요. 다운로드 페이지를 열까요?";
+                var answer=MessageBox.Show(this,message,"업데이트 확인",MessageBoxButtons.YesNo,latest==null?MessageBoxIcon.Warning:MessageBoxIcon.Information);
+                if(answer==DialogResult.Yes)ReleaseUpdates.OpenDownloadPage(this);
             }finally{if(!IsDisposed)checkUpdates.Enabled=true;}
         }
         void ChooseBackupFolder(){

@@ -48,6 +48,7 @@ namespace PetCalendarDesktop {
         readonly AlarmPopup popup=new AlarmPopup();
         readonly SoundPlayer sound;
         readonly CalendarWidget widget;
+        Version pendingUpdate;
         internal static readonly Version AppVersion=new Version(typeof(DesktopHost).Assembly.GetName().Version.ToString(3));
         readonly StickyNotes notes;
         readonly ToolStripMenuItem widgetMenu,petToggle,petAdd;
@@ -161,7 +162,22 @@ namespace PetCalendarDesktop {
                 lock(DataRecovery.Notices){foreach(var notice in DataRecovery.Notices){var text=notice;BeginInvoke(new Action(()=>view.Toast("읽지 못한 파일을 보관했어요",text,"error",20000)));}DataRecovery.Notices.Clear();}
                 Reply(new{kind="ready",pid=Process.GetCurrentProcess().Id,elapsedMs=(DateTime.UtcNow-started).TotalMilliseconds});
                 view.Focus();BeginInvoke(new Action(view.Ready));
+                if(!automation)BeginInvoke(new Action(CheckStartupUpdate));
             }catch(Exception error){Log(error);Reply(new{kind="fatal",error=error.ToString()});MessageBox.Show(this,"펫 캘린더를 열지 못했습니다.\n"+error.Message,Text,MessageBoxButtons.OK,MessageBoxIcon.Error);}
+        }
+        async void CheckStartupUpdate(){
+            try{
+                var latest=await ReleaseUpdates.Check();
+                if(IsDisposed||exiting||latest==null||latest<=AppVersion)return;
+                pendingUpdate=latest;
+                ShowUpdateNotice();
+            }catch(Exception error){if(!IsDisposed&&!exiting)Log(error);}
+        }
+        void ShowUpdateNotice(){
+            if(pendingUpdate==null||!Visible||WindowState==FormWindowState.Minimized)return;
+            var latest=pendingUpdate;pendingUpdate=null;
+            Toasts.Show("새 버전 v"+latest+"이 있어요","","info",15000,"다운로드",
+                ()=>Task.FromResult(ReleaseUpdates.OpenDownloadPage(this)),"다운로드 페이지를 열었어요");
         }
         public object HotkeyStatus(){return new{available=true,active=registered.enabled,error=hotkeyError,label=Rules.HotkeyLabel(store.Snapshot.settings.hotkey),pid=Process.GetCurrentProcess().Id,tray=tray.Visible,windowReady=ready};}
         // Whether a key combination can be registered right now (nothing else holds it).
@@ -246,7 +262,7 @@ namespace PetCalendarDesktop {
             catch(Exception error){Log(error);return new ApiResponse(500,new{error="저장하지 못했습니다. 입력 내용을 유지했습니다. "+error.Message});}
         }
         // Dialogs and toasts are separate windows; keep them with the calendar.
-        void SyncSurfaces(){bool visible=Visible&&WindowState!=FormWindowState.Minimized;DialogForm.SetAllVisible(visible);Toasts.SetVisible(visible);if(visible)DialogForm.RelayoutAll();}
+        void SyncSurfaces(){bool visible=Visible&&WindowState!=FormWindowState.Minimized;DialogForm.SetAllVisible(visible);Toasts.SetVisible(visible);if(visible){DialogForm.RelayoutAll();ShowUpdateNotice();}}
         protected override void OnVisibleChanged(EventArgs e){base.OnVisibleChanged(e);SyncSurfaces();}
         protected override void OnMove(EventArgs e){base.OnMove(e);if(view!=null){Toasts.Layout();DialogForm.RelayoutAll();}}
         internal void OpenStickyNotes(){notes.Request(Visible&&WindowState!=FormWindowState.Minimized?Bounds:(Rectangle?)null);}

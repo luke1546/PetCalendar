@@ -26,7 +26,7 @@ namespace PetCalendarDesktop {
 
         [STAThread] static int Main(string[] args){
             try{
-                Dday();UpcomingAddDate();UpcomingFollowsMidnight();OverdueRepeatToToday();Ics();IcsDuplicates();IcsRepeatDates();LeapDayIcs();DateTyping();TimeTyping();TaskShortcuts();TaskRowsReuse();ToolbarLayout();DayHeaderLayout();WeekYear();DayCellAccessibility();TaskCheckAccessibility();MonthChipClicks();PetShutdownAndFocusDrag();SilentPet();Backups();BackupFolderChange();BackupQueuedAfterFolderChange();WidgetBackupBounds();WheelSteps();PopupWheels();KeyboardTimePicker();StickyNoteSaveRetry();StickyNoteBounds();Task.Run(()=>AlarmCatchUp()).Wait();Task.Run(()=>Saves()).Wait();
+                Dday();UpcomingAddDate();UpcomingFollowsMidnight();OverdueRepeatToToday();Ics();IcsDuplicates();IcsRepeatDates();LeapDayIcs();DateTyping();TimeTyping();TaskShortcuts();TaskRowsReuse();ToolbarLayout();DayHeaderLayout();WeekYear();DayCellAccessibility();TaskCheckAccessibility();MonthChipClicks();PetShutdownAndFocusDrag();SilentPet();ReleaseVersionRedirect();Backups();BackupFolderChange();BackupQueuedAfterFolderChange();WidgetBackupBounds();WheelSteps();PopupWheels();KeyboardTimePicker();StickyNoteSaveRetry();StickyNoteBounds();Task.Run(()=>AlarmCatchUp()).Wait();Task.Run(()=>Saves()).Wait();
                 Console.WriteLine(count+" reliability checks passed");return 0;
             }catch(Exception error){Console.WriteLine("FAIL "+(error is AggregateException?error.InnerException.Message:error.Message));return 1;}
         }
@@ -492,6 +492,16 @@ namespace PetCalendarDesktop {
                     Check(pets.CanNotify&&!live[0].IsSilent&&live[1].IsSilent&&errors.Count==0,"choosing a talking personality only resumes speech for that pet");
                 }
             }finally{Directory.Delete(dir,true);}
+        }
+
+        static void ReleaseVersionRedirect(){
+            const string release="/luke1546/PetCalendar/releases/tag/v";
+            Check(ReleaseUpdates.ReadReleaseVersion(new Uri("https://github.com"+release+"4.1.1"))==new Version(4,1,1),"the update check reads a version from the public release redirect");
+            Check(ReleaseUpdates.ReadReleaseVersion(new Uri(release+"4.2.0",UriKind.Relative))==new Version(4,2,0),"the update check accepts a relative release redirect");
+            foreach(string url in new[]{"https://example.com"+release+"4.1.1","https://github.com/login","https://github.com"+release+"4.1.1-beta"}){
+                bool accepted=true;try{ReleaseUpdates.ReadReleaseVersion(new Uri(url));}catch(InvalidDataException){accepted=false;}
+                Check(!accepted,"the update check rejects an unrelated redirect: "+url);
+            }
         }
 
         static void DateTyping(){

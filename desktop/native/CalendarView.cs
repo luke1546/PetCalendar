@@ -131,7 +131,7 @@ namespace PetCalendarDesktop {
             shell=new Rectangle(sx+P(m.ShellX),P(m.ShellT),shellW-2*P(m.ShellX),0);
             int y=shell.Y;
             // Masthead: brand block vs. header actions, centered, then a 2px rule.
-            float brandText=LH(11,700)+4*s+Css(m.H1)*1.3f*s;float stamp=LH(12)+4*s+F(20,400,null,"mono").GetHeight();
+            float brandText=Css(m.H1)*1.3f*s;float stamp=LH(12)+4*s+F(20,400,null,"mono").GetHeight();
             int mastContent=(int)Math.Ceiling(Math.Max(Math.Max(m.Brand*s,brandText),Math.Max(stamp,36*s)));
             masthead=new Rectangle(shell.X,y,shell.Width,mastContent+P(m.MastPadB)+P(2));y=masthead.Bottom+P(m.MastMarB);
             if(bannerVisible){int bh=(int)Math.Ceiling(Math.Max(LH(12),36*s)+24*s+3*s);banner=new Rectangle(shell.X,y,shell.Width,bh);y=banner.Bottom+P(m.BannerMB);}else banner=Rectangle.Empty;
@@ -372,12 +372,13 @@ namespace PetCalendarDesktop {
             var r=masthead;int contentH=r.Height-P(m.MastPadB)-P(2);int cy=r.Y+contentH/2;
             // Brand
             float img=m.Brand*s;Ui.Brand(g,new RectangleF(r.X,cy-img/2,img,img),-5);
-            int tx=r.X+(int)Math.Ceiling(img)+P(13);var eyebrow=F(11,700,"일정과 함께하는 작은 친구");int eh=(int)Math.Ceiling(eyebrow.GetHeight());float h1px=Css(m.H1)*s;int h1h=(int)Math.Ceiling(h1px*1.3f);
-            int blockH=eh+P(4)+h1h;int by=cy-blockH/2;
-            Ui.Spaced(g,"일정과 함께하는 작은 친구",eyebrow,tx,by,eh,Ui.C("#786b59"),0.3f*s);
-            var h1=F(m.H1,800,"펫 캘린더");Ui.Spaced(g,"펫 캘린더",h1,tx,by+eh+P(4),h1h,DesktopTheme.Ink,-1.2f*s);
-            float titleW=Ui.SpacedWidth("펫 캘린더",h1,-1.2f*s);float paw=h1px*0.78f;Ui.Paw(g,new RectangleF(tx+titleW-1.2f*s+h1px*0.08f+Ui.SpacedWidth(" ",h1,0),by+eh+P(4)+(h1h-paw)/2f-h1px*0.02f,paw,paw));
-            var drag=new Rectangle(r.X,r.Y,r.Width,contentH);
+            const string title="펫 캘린더";
+            int tx=r.X+(int)Math.Ceiling(img)+P(13);float h1px=Css(m.H1)*s;int h1h=(int)Math.Ceiling(h1px*1.3f);
+            int titleY=cy-h1h/2;var h1=F(m.H1,800,title);
+            Ui.Spaced(g,title,h1,tx,titleY,h1h,DesktopTheme.Ink,-1.2f*s);
+            float titleW=Ui.SpacedWidth(title,h1,-1.2f*s),paw=h1px*.78f;
+            float pawX=tx+titleW-1.2f*s+h1px*.08f+Ui.SpacedWidth(" ",h1,0);
+            Ui.Paw(g,new RectangleF(pawX,titleY+(h1h-paw)/2f-h1px*.02f,paw,paw));
             // Header actions, right to left.
             int x=r.Right;
             var win=new[]{"close","maximize","minimize"};int bw=P(30),bh=P(32);
@@ -407,7 +408,7 @@ namespace PetCalendarDesktop {
             FocusRing(g,"sticky-notes",memoButton,9*s);
             x-=P(16);var dateFont=F(12,400,todayText);var clockFont=F(20,400,null,"mono");int dh=(int)Math.Ceiling(dateFont.GetHeight()),ch=(int)Math.Ceiling(clockFont.GetHeight());int sy=cy-(dh+P(4)+ch)/2;
             int dw=Ui.Width(todayText,dateFont);float cw=Ui.SpacedWidth(clockText,clockFont,1.5f*s)+1.5f*s;
-            if(x-Math.Max(dw,cw)>=tx+Math.Max(Ui.Width("일정과 함께하는 작은 친구",eyebrow),titleW+paw)+P(12)){
+            if(x-Math.Max(dw,cw)>=pawX+paw+P(12)){
                 Ui.Text(g,todayText,dateFont,new Rectangle(x-dw-2,sy,dw+2,dh),Ui.C("#71644f"),TextFormatFlags.Right|TextFormatFlags.VerticalCenter);
                 Ui.Spaced(g,clockText,clockFont,x-cw,sy+dh+P(4),ch,DesktopTheme.Ink,1.5f*s);
             }

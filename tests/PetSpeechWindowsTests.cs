@@ -39,7 +39,7 @@ namespace PetCalendarDesktop {
                     Check(Application.OpenForms.OfType<PetHost>().All(p=>p.Personality>=1&&p.Personality<=5),"summoned pets receive a valid random personality");
                     typeof(PetHost).GetMethod("BuildMenu",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(named,null);
                     var menu=(ContextMenuStrip)typeof(PetHost).GetField("menu",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(named);
-                    var options=menu.Items.OfType<ToolStripMenuItem>().Single(i=>i.Text=="성격");Check(options.DropDownItems.Count==5,"pet menu offers five personalities");
+                    var options=menu.Items.OfType<ToolStripMenuItem>().Single(i=>i.Text=="성격");Check(options.DropDownItems.Count==6&&options.DropDownItems[5].Text=="말 안 함","pet menu offers five talking personalities followed by silence");
                     Check(!menu.Items.OfType<ToolStripMenuItem>().Any(i=>new[]{"자유롭게 돌아다니기","점프!","코 인사","잠자기","일시정지","바닥으로 데려오기"}.Contains(i.Text)),"calendar pet menu hides behavior commands");
                     ((ToolStripMenuItem)options.DropDownItems[4]).PerformClick();Check(named.Personality==5&&Codec.Read<PetPreferences>(File.ReadAllText(path)).pets.Single(p=>p.name=="호두").personality==5,"menu selection saves this pet's personality");
                     manager.SetEnabled(false);manager.SetEnabled(true);named=Application.OpenForms.OfType<PetHost>().Single(p=>p.PetName=="호두");Check(named.Personality==5&&manager.BackupPreferences().pets.Single(p=>p.name=="호두").personality==5,"personality survives reactivation and is included in backups");

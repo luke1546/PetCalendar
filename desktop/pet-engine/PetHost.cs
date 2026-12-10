@@ -56,9 +56,11 @@ namespace DesktopPet {
         internal Action SnackRequested;internal Func<string> SnackLabel,IdentityDetail;
         string tagSuffix="";internal string TagSuffix{get{return tagSuffix;}set{tagSuffix=value??"";RefreshTag();}}
         ToolStripMenuItem snackItem;
+        internal const int SilentPersonality=6;
         internal int Personality=2;
+        internal bool IsSilent{get{return Personality==SilentPersonality;}}
         internal bool SpawnFromCenter;
-        internal static readonly string[] PersonalityLabels={"수다쟁이 · 30초~1분","말이 많은 편 · 1~2분","보통 · 2~3분","조용한 편 · 3~5분","과묵함 · 5~10분"};
+        internal static readonly string[] PersonalityLabels={"수다쟁이 · 30초~1분","말이 많은 편 · 1~2분","보통 · 2~3분","조용한 편 · 3~5분","과묵함 · 5~10분","말 안 함"};
         string petName="";
         ToolStripMenuItem identity;
         NameTag tag;

@@ -121,12 +121,19 @@ namespace PetCalendarDesktop {
         Day DayOf(PetHost pet){Day d;if(!days.TryGetValue(pet,out d)){d=new Day();days[pet]=d;}return d;}
         // A short line from one pet (petting, toy, snack, level up). Replaces that pet's previous note.
         internal void Speak(PetHost pet,string text,double seconds=5){
-            if(pet==null||pet.IsDisposed||String.IsNullOrEmpty(text))return;
+            if(pet==null||pet.IsDisposed||pet.IsSilent||String.IsNullOrEmpty(text))return;
             if(BeforeSpeak!=null)BeforeSpeak(pet);
-            foreach(var old in notes.Where(n=>n.Pet==pet).ToArray()){old.Bubble.Dispose();notes.Remove(old);}
+            ClearNotes(pet);
             var bubble=new PetBubble();var note=new Note{Pet=pet,Bubble=bubble,Until=DateTime.UtcNow.AddSeconds(seconds)};
             bubble.DismissRequested+=()=>note.Until=DateTime.MinValue;bubble.OpenRequested+=()=>note.Until=DateTime.MinValue;
             bubble.Present(text,false,0,false,true);bubble.Follow(pet);notes.Add(note);timer.Interval=Math.Min(timer.Interval,100);
+        }
+        void ClearNotes(PetHost pet){
+            foreach(var note in notes.Where(n=>n.Pet==pet).ToArray()){note.Bubble.Dispose();notes.Remove(note);}
+        }
+        internal void Silence(PetHost pet){
+            ClearNotes(pet);
+            if(meeting!=null&&(meeting.A==pet||meeting.B==pet))EndMeeting();
         }
         void NotesTick(){
             var now=DateTime.UtcNow;
@@ -148,7 +155,7 @@ namespace PetCalendarDesktop {
         }
 
         // ---------- Meeting ----------
-        static bool Free(PetHost p){return p.ReadyForSpeech&&!p.SpeechHold&&p.Cat.Support!=null&&!p.Cat.Sleeping&&!p.Cat.Paused&&!p.Cat.GoalX.HasValue&&(p.Cat.State==Pose.Idle||p.Cat.State==Pose.Walk||p.Cat.State==Pose.Groom);}
+        static bool Free(PetHost p){return !p.IsSilent&&p.ReadyForSpeech&&!p.SpeechHold&&p.Cat.Support!=null&&!p.Cat.Sleeping&&!p.Cat.Paused&&!p.Cat.GoalX.HasValue&&(p.Cat.State==Pose.Idle||p.Cat.State==Pose.Walk||p.Cat.State==Pose.Groom);}
         static string Call(PetHost p){
             string name=String.IsNullOrWhiteSpace(p.PetName)?p.Kind.Name:p.PetName.Trim();char last=name[name.Length-1];
             if(last<0xac00||last>0xd7a3)return name+",";

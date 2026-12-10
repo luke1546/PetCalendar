@@ -38,7 +38,7 @@ namespace PetCalendarDesktop {
         bool enabled,stopping,disposed;
         public event Action Changed;
         internal bool Enabled {get {return enabled;}}
-        internal bool CanNotify {get{return enabled&&active.Count>0;}}
+        internal bool CanNotify {get{return enabled&&active.Any(p=>!p.IsDisposed&&!p.IsSilent);}}
         internal CalendarPets(string dataDir,Func<CalendarState> snapshot,Action<Exception> error,bool fresh=false) {
             path=Path.Combine(dataDir,"pets.json");log=error;
             preferences=new PetPreferences{enabled=fresh};
@@ -93,7 +93,7 @@ namespace PetCalendarDesktop {
         internal static PetPreferences CheckBackup(object value){
             PetPreferences p;try{p=Codec.Read<PetPreferences>(Codec.Json(value));}catch{throw new AppError(400,"펫 백업 설정을 확인해 주세요.");}
             if(p==null||p.pets==null||p.pets.Length>256||p.summaryIntervalMinutes<1||p.summaryIntervalMinutes>1440)throw new AppError(400,"펫 백업 설정을 확인해 주세요.");
-            foreach(var record in p.pets){var kind=record==null?null:Species.Find(record.species);if(kind==null||record.name==null||record.name!=CleanName(record.name)||record.personality<0||record.personality>5||!Array.Exists(Palette.For(kind),x=>x.Name==record.palette))throw new AppError(400,"펫 종류, 색상, 성격 또는 이름을 확인해 주세요.");}
+            foreach(var record in p.pets){var kind=record==null?null:Species.Find(record.species);if(kind==null||record.name==null||record.name!=CleanName(record.name)||record.personality<0||record.personality>PetHost.SilentPersonality||!Array.Exists(Palette.For(kind),x=>x.Name==record.palette))throw new AppError(400,"펫 종류, 색상, 성격 또는 이름을 확인해 주세요.");}
             return p;
         }
         internal void RestorePreferences(PetPreferences value){
@@ -151,7 +151,7 @@ namespace PetCalendarDesktop {
             pet.SnackLabel=()=>"간식 주기 ("+preferences.snacks+"개)";
             pet.IdentityDetail=()=>{int level=PetLines.Level(pet.Affinity);return " · "+PetLines.LevelName(level)+(level<5?" "+PetLines.Percent(pet.Affinity)+"%":"")+PetLines.Hearts(level);};
             pet.TagSuffix=PetLines.Hearts(PetLines.Level(pet.Affinity));
-            pet.PetName=name;pet.Personality=personality>=1&&personality<=5?personality:random.Next(1,6);pet.RenameRequested=()=>EditName(pet);
+            pet.PetName=name;pet.Personality=personality>=1&&personality<=PetHost.SilentPersonality?personality:random.Next(1,PetHost.SilentPersonality);pet.RenameRequested=()=>EditName(pet);
             pet.PersonalityRequested=value=>NativeAction(()=>SetPersonality(pet.Handle.ToInt64(),value));
             pet.AddSpeciesRequested=choice=>NativeAction(()=>Add(choice==null?"random":choice.Id));
             pet.CloseAllRequested=()=>NativeAction(ConfirmSendUnnamed);
@@ -198,10 +198,11 @@ namespace PetCalendarDesktop {
             Notify();
         }
         internal void SetPersonality(long window,int value) {
-            if(value<1||value>5)throw new AppError(400,"펫 성격을 확인해 주세요.");
+            if(value<1||value>PetHost.SilentPersonality)throw new AppError(400,"펫 성격을 확인해 주세요.");
             var pet=active.FirstOrDefault(p=>p.Handle.ToInt64()==window);if(pet==null)throw new AppError(404,"이 펫을 찾지 못했습니다.");
             int previous=pet.Personality;pet.Personality=value;
             try{preferences.pets=Records();Save();}catch{pet.Personality=previous;preferences.pets=Records();throw;}
+            if(pet.IsSilent)life.Silence(pet);
             speech.PersonalityChanged(pet);Notify();
         }
         void EditName(PetHost pet) {
@@ -277,17 +278,21 @@ namespace PetCalendarDesktop {
             string today=Rules.Key(DateTime.Now);if(preferences.lastSeen==today||active.Count==0)return;
             DateTime last;bool away=DateTime.TryParse(preferences.lastSeen,out last)&&(DateTime.Today-last.Date).TotalDays>=2;
             preferences.lastSeen=today;foreach(var pet in active.ToArray())Award(pet,2);try{Save();}catch(Exception e){log(e);}
-            if(away){var t=new Timer{Interval=6000};t.Tick+=delegate{t.Stop();t.Dispose();var pet=active.FirstOrDefault(p=>!p.IsDisposed&&p.Visible);if(pet!=null)life.Speak(pet,PetLines.Say(pet.Kind.Id,PetLines.Level(pet.Affinity),"longtime"),7);};t.Start();}
+            if(away){var t=new Timer{Interval=6000};t.Tick+=delegate{t.Stop();t.Dispose();var pet=active.FirstOrDefault(p=>!p.IsDisposed&&!p.IsSilent&&p.Visible);if(pet!=null)life.Speak(pet,PetLines.Say(pet.Kind.Id,PetLines.Level(pet.Affinity),"longtime"),7);};t.Start();}
         }
         internal void CalendarChanged(CalendarState before,CalendarState after){
             if(!enabled)return;
             int snacks=Credit(before,after);speech.PendingSnacks+=snacks;
             int reaction=PetSchedule.CompletionReaction(before,after,DateTime.Now);
             if(reaction>0)speech.Celebrate(reaction==2,before);
-            else if(snacks>0){speech.PendingSnacks=0;var pet=active.FirstOrDefault(p=>!p.IsDisposed&&p.Visible&&!p.SpeechHold&&!life.Talking(p));if(pet!=null)life.Speak(pet,PetLines.Say(pet.Kind.Id,PetLines.Level(pet.Affinity),"done1")+"\n🍪 간식 +"+snacks+" (펫 우클릭 → 간식 주기)",6);}
+            else if(snacks>0){speech.PendingSnacks=0;var pet=active.FirstOrDefault(p=>!p.IsDisposed&&!p.IsSilent&&p.Visible&&!p.SpeechHold&&!life.Talking(p));if(pet!=null)life.Speak(pet,PetLines.Say(pet.Kind.Id,PetLines.Level(pet.Affinity),"done1")+"\n🍪 간식 +"+snacks+" (펫 우클릭 → 간식 주기)",6);}
         }
-        internal void Announce(){if(enabled&&active.Count==0)throw new AppError(409,"펫을 한 마리 추가한 뒤 오늘 일정 안내를 들어 주세요.");speech.Preview();}
-        internal void Deliver(List<Alarm> values){speech.SetAlerts(enabled?values:new List<Alarm>());}
+        internal void Announce(){
+            if(enabled&&active.Count==0)throw new AppError(409,"펫을 한 마리 추가한 뒤 오늘 일정 안내를 들어 주세요.");
+            if(enabled&&!CanNotify)throw new AppError(409,"말하는 펫을 한 마리 선택한 뒤 오늘 일정 안내를 들어 주세요.");
+            speech.Preview();
+        }
+        internal void Deliver(List<Alarm> values){speech.SetAlerts(CanNotify?values:new List<Alarm>());}
         internal void ResumeSpeech(){speech.Resume();}
         internal void SpeechCommand(string command,string utc,string image) {
             if(command=="tick"){testUtc=DateTime.Parse(utc,null,System.Globalization.DateTimeStyles.RoundtripKind).ToUniversalTime();speech.Tick();}

@@ -39,7 +39,10 @@ namespace PetCalendarDesktop {
         internal void Start(bool enabled,int interval,bool useChatter=true) {running=true;Configure(enabled,interval);ConfigureChatter(useChatter);chatter.Reset();timer.Start();}
         internal void Configure(bool enabled,int interval) {summaryEnabled=enabled;minutes=interval;clock.Reset(now(),minutes);if(!enabled && current==null)ClearBubble();}
         internal void ConfigureChatter(bool enabled){if(chatterEnabled==enabled)return;chatterEnabled=enabled;chatter.Reset();}
-        internal void PersonalityChanged(PetHost pet){chatter.Reschedule(pet,now());}
+        internal void PersonalityChanged(PetHost pet){
+            chatter.Reschedule(pet,now());
+            if(pet.IsSilent&&speaker==pet)ClearBubble();
+        }
         internal void Resume() {chatter.Reset();clock.Reset(now(),minutes);lastTick=now();Tick();}
         internal void SetAlerts(List<Alarm> values) {
             bool had=alerts.Count>0;
@@ -73,17 +76,17 @@ namespace PetCalendarDesktop {
             manual=true;manualUntil=now().AddSeconds(20);Tick();
         }
         internal void Preview(PetHost pet) {
-            if(!running||pet.IsDisposed||alerts.Count>0)return;
+            if(!running||pet.IsDisposed||pet.IsSilent||alerts.Count>0)return;
             ClearBubble();speaker=pet;speaker.SpeechHold=true;
             Preview();
         }
         // Pets already saying something of their own (petting, snack, level up) are skipped.
         internal Func<PetHost,bool> Busy=p=>false;
-        bool Eligible(PetHost p) {return !p.IsDisposed&&!Busy(p)&&p.ReadyForSpeech&&p.Cat.Support!=null&&p.Cat.State!=Pose.Crouch;}
+        bool Eligible(PetHost p) {return !p.IsDisposed&&!p.IsSilent&&!Busy(p)&&p.ReadyForSpeech&&p.Cat.Support!=null&&p.Cat.State!=Pose.Crouch;}
         bool SelectSpeaker() {
             // Once speaking, stay attached through dragging, jumping and temporary hiding.
-            // Only a closed pet relinquishes its message to another pet.
-            if(speaker!=null&&!speaker.IsDisposed)return speaker.Visible;
+            // A pet that closes or goes silent relinquishes its message.
+            if(speaker!=null&&!speaker.IsDisposed&&!speaker.IsSilent)return speaker.Visible;
             ReleaseSpeaker();
             var candidates=pets().Where(Eligible).ToArray();
             if(candidates.Length==0)return false;
@@ -192,14 +195,18 @@ namespace PetCalendarDesktop {
         DateTime observed;
         internal int ActiveCount {get{return entries.Values.Count(e=>e.Bubble!=null);}}
         DateTime Next(PetHost pet,DateTime utc){int[] minimum={30,60,120,180,300},maximum={60,120,180,300,600};int level=Math.Max(1,Math.Min(5,pet.Personality))-1;return utc.AddSeconds(random.Next(minimum[level],maximum[level]+1));}
-        internal void Reschedule(PetHost pet,DateTime utc){Entry entry;if(entries.TryGetValue(pet,out entry))entry.Next=Next(pet,utc);}
+        internal void Reschedule(PetHost pet,DateTime utc){
+            Entry entry;if(!entries.TryGetValue(pet,out entry))return;
+            if(pet.IsSilent){Close(entry);entries.Remove(pet);}
+            else entry.Next=Next(pet,utc);
+        }
         static void Close(Entry entry){if(entry.Bubble!=null){entry.Bubble.Dispose();entry.Bubble=null;}}
         internal void Tick(PetHost[] pets,DateTime utc,bool busy) {
             if(observed!=default(DateTime)&&(utc<observed||utc-observed>TimeSpan.FromMinutes(5))){Reset();}
             observed=utc;
-            foreach(var pet in entries.Keys.Where(p=>p.IsDisposed||!pets.Contains(p)).ToArray()){Close(entries[pet]);entries.Remove(pet);}
+            foreach(var pet in entries.Keys.Where(p=>p.IsDisposed||p.IsSilent||!pets.Contains(p)).ToArray()){Close(entries[pet]);entries.Remove(pet);}
             foreach(var pet in pets) {
-                if(pet.IsDisposed)continue;
+                if(pet.IsDisposed||pet.IsSilent)continue;
                 Entry entry;if(!entries.TryGetValue(pet,out entry)){entry=new Entry{Next=Next(pet,utc)};entries.Add(pet,entry);}
                 if(entry.Bubble!=null) {
                     if(busy||utc>=entry.Expires)Close(entry);

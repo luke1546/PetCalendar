@@ -26,7 +26,7 @@ namespace PetCalendarDesktop {
 
         [STAThread] static int Main(string[] args){
             try{
-                Dday();UpcomingAddDate();UpcomingFollowsMidnight();OverdueRepeatToToday();Ics();IcsDuplicates();IcsRepeatDates();LeapDayIcs();DateTyping();TimeTyping();TaskShortcuts();TaskRowsReuse();ToolbarLayout();DayHeaderLayout();WeekYear();DayCellAccessibility();TaskCheckAccessibility();MonthChipClicks();PetShutdownAndFocusDrag();Backups();BackupFolderChange();BackupQueuedAfterFolderChange();WidgetBackupBounds();WheelSteps();PopupWheels();KeyboardTimePicker();StickyNoteSaveRetry();StickyNoteBounds();Task.Run(()=>AlarmCatchUp()).Wait();Task.Run(()=>Saves()).Wait();
+                Dday();UpcomingAddDate();UpcomingFollowsMidnight();OverdueRepeatToToday();Ics();IcsDuplicates();IcsRepeatDates();LeapDayIcs();DateTyping();TimeTyping();TaskShortcuts();TaskRowsReuse();ToolbarLayout();DayHeaderLayout();WeekYear();DayCellAccessibility();TaskCheckAccessibility();MonthChipClicks();PetShutdownAndFocusDrag();SilentPet();Backups();BackupFolderChange();BackupQueuedAfterFolderChange();WidgetBackupBounds();WheelSteps();PopupWheels();KeyboardTimePicker();StickyNoteSaveRetry();StickyNoteBounds();Task.Run(()=>AlarmCatchUp()).Wait();Task.Run(()=>Saves()).Wait();
                 Console.WriteLine(count+" reliability checks passed");return 0;
             }catch(Exception error){Console.WriteLine("FAIL "+(error is AggregateException?error.InnerException.Message:error.Message));return 1;}
         }
@@ -449,6 +449,49 @@ namespace PetCalendarDesktop {
                     Check(pets.BackupPreferences().pets.Length==1,"sending a pet away still removes it from the persisted roster");
                 }
             }finally{FocusMode.Stop();Directory.Delete(dir,true);}
+        }
+
+        static void SilentPet(){
+            string dir=Temp();var state=new CalendarState();var errors=new List<Exception>();
+            try{
+                using(var pets=new CalendarPets(dir,()=>state,errors.Add,true)){
+                    pets.Restore();pets.Add("dog");Application.DoEvents();pets.Home();
+                    var live=Field<List<DesktopPet.PetHost>>(pets,"active");
+                    // Fullscreen suppression depends on the foreground window on the test machine.
+                    var hidden=typeof(DesktopPet.PetHost).GetField("systemHidden",BindingFlags.Instance|BindingFlags.NonPublic);
+                    foreach(var pet in live){hidden.SetValue(pet,false);pet.Show();}
+                    var speech=Field<PetSpeech>(pets,"speech");
+                    var alerts=new List<Alarm>{new Alarm{id="alert",eventId="",title="일정 알림",body="테스트"}};
+                    pets.Deliver(alerts);
+                    var first=Field<DesktopPet.PetHost>(speech,"speaker");
+                    Check(first!=null,"an existing pet displays the pending alarm before being muted");
+                    var other=live.Single(p=>p!=first);
+                    typeof(DesktopPet.PetHost).GetMethod("BuildMenu",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(first,null);
+                    var menu=Field<ContextMenuStrip>(first,"menu");
+                    var options=menu.Items.OfType<ToolStripMenuItem>().Single(i=>i.Text=="성격").DropDownItems;
+                    Check(options[4].Text.StartsWith("과묵함")&&options[5].Text=="말 안 함","the silent option is directly below the quietest personality");
+                    ((ToolStripMenuItem)options[5]).PerformClick();
+                    Check(first.IsSilent&&!first.SpeechHold,"selecting silence immediately clears this pet's current alarm bubble");
+                    pets.Deliver(alerts);
+                    Check(Field<DesktopPet.PetHost>(speech,"speaker")==other,"a talking pet takes over the pending alarm");
+                    var chatter=Field<PetChatter>(speech,"chatter");
+                    Check(((Array)chatter.Inspect()).Length==1,"the daily chatter scheduler only tracks the talking pet");
+                    var life=Field<PetLife>(pets,"life");
+                    life.Speak(first,"테스트");
+                    Check(!life.Talking(first),"pet reactions cannot open a bubble for a silent pet");
+                    pets.SetPersonality(other.Handle.ToInt64(),DesktopPet.PetHost.SilentPersonality);
+                    pets.Deliver(alerts);
+                    Check(!pets.CanNotify&&Field<DesktopPet.PetHost>(speech,"speaker")==null,"all-silent pets leave pending reminders to the desktop notification");
+                    Check(CalendarPets.CheckBackup(pets.BackupPreferences()).pets.All(p=>p.personality==DesktopPet.PetHost.SilentPersonality),"silence is accepted in pet backups");
+                }
+                using(var pets=new CalendarPets(dir,()=>state,errors.Add)){
+                    pets.Restore();
+                    var live=Field<List<DesktopPet.PetHost>>(pets,"active");
+                    Check(live.Count==2&&live.All(p=>p.IsSilent),"silence persists independently for both pets across restart");
+                    pets.SetPersonality(live[0].Handle.ToInt64(),2);
+                    Check(pets.CanNotify&&!live[0].IsSilent&&live[1].IsSilent&&errors.Count==0,"choosing a talking personality only resumes speech for that pet");
+                }
+            }finally{Directory.Delete(dir,true);}
         }
 
         static void DateTyping(){

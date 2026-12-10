@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Diagnostics;
+using System.Net.Http;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
@@ -19,6 +21,9 @@ namespace PetCalendarDesktop {
         protected override void OnPaint(PaintEventArgs e){var g=e.Graphics;float s=Sc;g.Clear(Ui.C("#fffaf1"));Ui.Prepare(g);Ui.Box(g,new RectangleF(0,0,Width,Height),7*s,Ui.C("#fff0cf"),Ui.C("#ceba96"),s);Ui.Text(g,Text,TextFont,ClientRectangle,DesktopTheme.Ink,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);}
     }
     public sealed class SettingsDialog : DialogForm {
+        const string ReleasePage="https://github.com/luke1546/PetCalendar/releases/latest";
+        static readonly HttpClient ReleaseClient=new HttpClient{Timeout=TimeSpan.FromSeconds(10)};
+        readonly Btn checkUpdates=Css.Button("업데이트 확인");
         readonly DesktopHost host;readonly GroupItem petGroup,keyGroup,notifyGroup,dataGroup,screenGroup;
         readonly ThemeCheckBox petsEnabled=Css.Check("데스크톱 펫 사용"),summaryEnabled=Css.Check("오늘 일정 정기 안내",12,true),chatterEnabled=Css.Check("일상 대화 사용",12,true);
         readonly SelectField species=Css.Select("cat","고양이","dog","포메라니안","redPanda","레서판다","capybara","카피바라","squirrel","다람쥐","alpaca","알파카","elephant","코끼리","random","랜덤");
@@ -42,15 +47,17 @@ namespace PetCalendarDesktop {
             host=owner;
             foreach(var b in new[]{addPet,savePetSpeech,previewPetSpeech}){b.MinH=40;}
             foreach(int k in Keys)hotkeyKey.Add(k.ToString(),k==9?"Tab":k==32?"Space":k==192?"` (백틱 · ~)":k>=112?"F"+(k-111):((char)k).ToString());
+            var versionRow=new RowItem(12,Css.Hint("현재 버전 v"+DesktopHost.AppVersion.ToString()),new ControlItem(checkUpdates,false)){Columns=new[]{-1f,0f},AlignEnd=true,Bottom=8};
+            Body.Add(versionRow);
+            checkUpdates.Click+=CheckUpdates;
             // 데스크톱 펫
             petGroup=new GroupItem("데스크톱 펫",true);var pets=Section();
             pets.Add(Css.H3("데스크톱 펫"),Css.P("작은 친구가 바탕화면과 창 위를 산책해요."),new CssCheck(petsEnabled,12));
             var addRow=new RowItem(8,new FieldItem("추가할 펫",species){Top=17,Bottom=0},new ControlItem(addPet,false)){Columns=new[]{-1f,0f},AlignEnd=true,Top=14};pets.Add(addRow);
-            var speech=Sub();speech.Add(Css.H3("오늘 일정 말풍선"),new CssCheck(summaryEnabled,12),Css.Hint("미완료 일정 수와 진행 중이거나 다음에 시작할 일정을 알려드려요."));
+            var speech=Sub();speech.Add(Css.H3("펫 말풍선"),new InlineItem(14,summaryEnabled,chatterEnabled));
             speech.Add(new RowItem(8,new FieldItem("안내 주기 (분)",minutes){Top=17,Bottom=0},new ControlItem(savePetSpeech,false),new ControlItem(previewPetSpeech,false)){Columns=new[]{-1f,0f,0f},AlignEnd=true,Top=14});
             speech.Add(Css.Hint("1~1,440분 사이로 설정하세요. 시간 알림은 확인할 때까지 말풍선에 남고, 펫을 끄면 알림창으로 알려드립니다."));pets.Add(speech);
-            var chatter=Sub();chatter.Add(Css.H3("일상 대화"),new CssCheck(chatterEnabled,12),Css.Hint("펫이 가끔 말을 걸어요."));pets.Add(chatter);
-            var life=Sub();life.Add(Css.H3("침대 · 장난감 · 일기"),new CssCheck(toyEnabled,12),Css.Hint("펫 근처로 마우스를 가져가면 털실 공이 달리고, 펫들이 쫓아와요."),new CssCheck(bedEnabled,12,10),Css.Hint("밤(23시~6시)이나 10분 넘게 자리를 비우면 펫들이 침대로 가서 자요. 침대는 끌어서 옮기고, 우클릭으로 치울 수 있어요."),new RowItem(8,new FieldItem("일기 쓰는 시간",diaryTime){Top=0,Bottom=0},new ControlItem(openDiary,false)){Columns=new[]{-1f,0f},AlignEnd=true,Top=14},Css.Hint("이 시간이 지나면 펫이 그날 하루를 일기로 남겨요. 퇴근 전에 맞춰 두면 좋아요."));pets.Add(life);
+            var life=Sub();life.Add(Css.H3("침대 · 장난감 · 일기"),new InlineItem(14,bedEnabled,toyEnabled),Css.Hint("밤 11시~아침 6시 또는 10분 자리 비움 후 펫이 침대에서 자요."),new RowItem(8,new FieldItem("일기 쓰는 시간",diaryTime){Top=0,Bottom=0},new ControlItem(openDiary,false)){Columns=new[]{-1f,0f},AlignEnd=true,Top=14},Css.Hint("이 시간이 지나면 펫이 그날 하루를 일기로 남겨요. 퇴근 전에 맞춰 두면 좋아요."));pets.Add(life);
             var bond=Sub();bond.Add(Css.H3("호감도 · 간식"),Css.P("할 일·일정을 끝내고, 쓰다듬고, 함께 놀수록 펫과 가까워져요. 단계가 오르면 말투와 대사가 바뀌어요."),affinityList,snackStatus,new RowItem(8,new FieldItem("나를 부르는 호칭",userTitle){Top=0,Bottom=0},new ControlItem(saveTitle,false)){Columns=new[]{-1f,0f},AlignEnd=true,Top=14},Css.Hint("‘가족’ 단계가 되면 펫이 이 호칭으로 불러요."));pets.Add(bond);
             pets.Add(petsStatus);petGroup.Add(pets);Body.Add(petGroup);
             // 단축키 · 바탕화면 위젯
@@ -60,7 +67,7 @@ namespace PetCalendarDesktop {
             var keyField=new FieldItem("기본키",hotkeyKey){Bottom=0};var grid=new RowItem(15,mods,keyField){Columns=new[]{-1f,110f},AlignEnd=true,Top=18,Bottom=14};keys.Add(grid);
             var actions=new InlineItem(7,preview,resetHotkey,saveHotkey){SplitFirst=true};keys.Add(actions);
             hotkeyStatus.Top=hotkeyStatus.Bottom=Css.Px(11);keys.Add(hotkeyStatus);
-            var widget=Section();widget.RuleTop=true;widget.PadTop=18;widget.Add(Css.H3("바탕화면 위젯"),Css.P("작은 달력과 일정을 바탕화면에 띄워두세요."),new InlineItem(8,toggleWidget),new CssCheck(widgetTopmost,12,12),new CssCheck(widgetLocked,12,12));
+            var widget=Section();widget.RuleTop=true;widget.PadTop=18;widget.Add(Css.H3("바탕화면 위젯"),Css.P("작은 달력과 일정을 바탕화면에 띄워두세요."),new InlineItem(8,toggleWidget),new InlineItem(12,widgetTopmost,widgetLocked){Top=12});
             keyGroup.Add(keys,widget);Body.Add(keyGroup);
             // 일정 알림
             notifyGroup=new GroupItem("일정 알림",false);var notify=Section();
@@ -75,7 +82,7 @@ namespace PetCalendarDesktop {
             dataGroup.Add(data);Body.Add(dataGroup);
             // 화면
             screenGroup=new GroupItem("화면",false);var screen=Section();screen.Add(Css.H3("글씨"),new FieldItem("글씨 크기",textScale){Top=17,Bottom=0},new FieldItem("글꼴",fontFamily,"캘린더 창, 위젯, 펫 말풍선, 스티커 메모에 쓰는 글꼴이에요."){Top=17,Bottom=0},new CssCheck(boldText,12,16),Css.Hint("모든 글씨를 굵게 표시해요. 작은 글씨가 잘 안 보일 때 켜 보세요."));screenGroup.Add(screen);Body.Add(screenGroup);
-            FixedHeightCss=760;
+            FixedHeightCss=700;
             // Behaviour
             petsEnabled.CheckedChanged+=delegate{if(!syncing)UpdatePets(petsEnabled.Checked?"enable":"disable");};
             chatterEnabled.CheckedChanged+=delegate{if(!syncing)UpdatePets("configureChatter",null,new Dictionary<string,object>{{"chatterEnabled",chatterEnabled.Checked}});};
@@ -111,6 +118,31 @@ namespace PetCalendarDesktop {
             backupNow.Click+=delegate{if(String.IsNullOrEmpty(View.prefs.Value.backupFolder)){ChooseBackupFolder();if(String.IsNullOrEmpty(View.prefs.Value.backupFolder))return;}FireBackup(true);};
             RenderBackupStatus();
             Sync();RenderHotkey(View.state.settings.hotkey);RefreshHotkeyStatus();UpdateWidget(null);UpdatePets(null);
+        }
+        async void CheckUpdates(object sender,EventArgs e){
+            checkUpdates.Enabled=false;
+            try {
+                const string api="https://api.github.com/repos/luke1546/PetCalendar/releases/latest";
+                using(var request=new HttpRequestMessage(HttpMethod.Get,api)){
+                    request.Headers.UserAgent.ParseAdd("PetCalendar/"+DesktopHost.AppVersion.ToString());
+                    request.Headers.Accept.ParseAdd("application/vnd.github+json");
+                    using(var response=await ReleaseClient.SendAsync(request)){
+                        response.EnsureSuccessStatusCode();
+                        var release=Codec.Object(await response.Content.ReadAsStringAsync());
+                        object value;Version latest;
+                        var tag=release.TryGetValue("tag_name",out value)?value as string:null;
+                        if(String.IsNullOrEmpty(tag)||!Version.TryParse(tag.TrimStart('v','V'),out latest)||latest.Build<0)
+                            throw new InvalidDataException("릴리스 버전을 읽지 못했습니다.");
+                        if(IsDisposed)return;
+                        var current=DesktopHost.AppVersion;
+                        if(latest<=current){MessageBox.Show(this,"최신 버전 v"+current+"을 사용 중이에요.","업데이트 확인");return;}
+                        var answer=MessageBox.Show(this,"v"+latest+" 업데이트가 있어요. 다운로드 페이지를 열까요?","업데이트 확인",MessageBoxButtons.YesNo,MessageBoxIcon.Information);
+                        if(answer==DialogResult.Yes)Process.Start(new ProcessStartInfo(ReleasePage){UseShellExecute=true});
+                    }
+                }
+            }catch(Exception){
+                if(!IsDisposed)MessageBox.Show(this,"업데이트 정보를 확인하지 못했어요. 잠시 후 다시 시도해 주세요.","업데이트 확인",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            }finally{if(!IsDisposed)checkUpdates.Enabled=true;}
         }
         void ChooseBackupFolder(){
             using(var dialog=new FolderBrowserDialog{Description="정기 백업 파일을 저장할 폴더를 고르세요.",ShowNewFolderButton=true,SelectedPath=View.prefs.Value.backupFolder??""}){

@@ -26,7 +26,7 @@ namespace PetCalendarDesktop {
 
         [STAThread] static int Main(string[] args){
             try{
-                Dday();UpcomingAddDate();UpcomingFollowsMidnight();OverdueRepeatToToday();Ics();IcsDuplicates();IcsRepeatDates();LeapDayIcs();DateTyping();TimeTyping();TaskShortcuts();TaskRowsReuse();ToolbarLayout();DayHeaderLayout();WeekYear();DayCellAccessibility();TaskCheckAccessibility();Backups();BackupFolderChange();BackupQueuedAfterFolderChange();WidgetBackupBounds();WheelSteps();PopupWheels();KeyboardTimePicker();StickyNoteSaveRetry();StickyNoteBounds();Task.Run(()=>AlarmCatchUp()).Wait();Task.Run(()=>Saves()).Wait();
+                Dday();UpcomingAddDate();UpcomingFollowsMidnight();OverdueRepeatToToday();Ics();IcsDuplicates();IcsRepeatDates();LeapDayIcs();DateTyping();TimeTyping();TaskShortcuts();TaskRowsReuse();ToolbarLayout();DayHeaderLayout();WeekYear();DayCellAccessibility();TaskCheckAccessibility();MonthChipClicks();PetShutdownAndFocusDrag();Backups();BackupFolderChange();BackupQueuedAfterFolderChange();WidgetBackupBounds();WheelSteps();PopupWheels();KeyboardTimePicker();StickyNoteSaveRetry();StickyNoteBounds();Task.Run(()=>AlarmCatchUp()).Wait();Task.Run(()=>Saves()).Wait();
                 Console.WriteLine(count+" reliability checks passed");return 0;
             }catch(Exception error){Console.WriteLine("FAIL "+(error is AggregateException?error.InnerException.Message:error.Message));return 1;}
         }
@@ -394,6 +394,61 @@ namespace PetCalendarDesktop {
                 }
             }finally{Directory.Delete(dir,true);}
             Console.WriteLine("PASS task checkboxes are exposed to screen readers with names, checked states and a completion action");
+        }
+
+        static void MonthChipClicks(){
+            string dir=Temp();var store=new StateStore(dir);
+            const string day="2026-06-10";
+            var flags=BindingFlags.Instance|BindingFlags.NonPublic;
+            try{
+                var seeded=new CalendarState{events=Enumerable.Range(1,12).Select(i=>Event("event-"+i,day)).ToArray()};
+                Task.Run(()=>store.Save(Codec.Json(seeded),h=>Task.FromResult(0))).Wait();
+                using(var form=new Form{ClientSize=new Size(1280,800)}){
+                    var view=new CalendarView(null,store,new UiPrefs(dir,true)){Dock=DockStyle.Fill};
+                    form.Controls.Add(view);form.Show();view.SetWeekView(false);view.JumpTo(day);view.Update();
+                    var hits=(List<Hit>)typeof(CalendarView).GetField("hits",flags).GetValue(view);
+                    var chips=hits.Where(h=>h.Id.StartsWith("chip-"+day+"-")&&h.Id.EndsWith("-check")).ToList();
+                    Check(chips.Count>=4&&hits.Any(h=>h.Id=="cell-"+day+"-more"),"the month displays at least four events and retains overflow at 1280x800 (shown: "+chips.Count+")");
+                    var check=chips[0];var edit=hits.Single(h=>h.Id==check.Id.Substring(0,check.Id.Length-6));
+                    Check(!edit.Rect.IntersectsWith(check.Rect),"month checkbox and schedule editing use distinct hit regions");
+                    view.ApiCall=(m,p,b,v,f)=>Task.Run(async()=>{await store.Save(b,h=>Task.FromResult(0));return new ApiResponse(200,new Dictionary<string,object>{{"version",1}});});
+                    var mouse=new MouseEventArgs(MouseButtons.Left,1,check.Rect.X+check.Rect.Width/2,check.Rect.Y+check.Rect.Height/2,0);
+                    typeof(CalendarView).GetMethod("OnMouseDown",flags).Invoke(view,new object[]{mouse});
+                    typeof(CalendarView).GetMethod("OnMouseUp",flags).Invoke(view,new object[]{mouse});
+                    for(int i=0;i<500&&view.Saving;i++){Application.DoEvents();System.Threading.Thread.Sleep(10);}
+                    Check(view.state.events.Count(e=>Rules.Done(e,day))==1&&DialogForm.Open.Count==0,"clicking the month checkbox completes one schedule without opening its editor");
+                }
+            }finally{Directory.Delete(dir,true);}
+        }
+
+        static void PetShutdownAndFocusDrag(){
+            string dir=Temp();var state=new CalendarState();
+            var flags=BindingFlags.Instance|BindingFlags.NonPublic;
+            var active=typeof(CalendarPets).GetField("active",flags);
+            Action<Exception> fail=error=>{throw new Exception("pet restore failed",error);};
+            try{
+                using(var pets=new CalendarPets(dir,()=>state,fail,true)){
+                    pets.Restore();pets.Add("dog");
+                    var live=(List<DesktopPet.PetHost>)active.GetValue(pets);
+                    Check(live.Count==2&&live[0].Kind.Id=="cat","a new profile spawns one default cat before the user adds a pet");
+                    var pet=live[1];var cat=pet.Cat;
+                    FocusMode.Start(TimeSpan.FromMinutes(25));
+                    cat.Grab();cat.X+=40;cat.Y-=30;double x=cat.X,y=cat.Y;
+                    typeof(DesktopPet.PetHost).GetMethod("ReleaseDrag",flags).Invoke(pet,new object[]{300.0,-160.0});
+                    for(int i=0;i<4;i++)pet.Pulse(DesktopPet.World.Now+.1*i);
+                    Check(cat.X==x&&cat.Y==y&&cat.Sleeping,"a pet dropped in focus mode stays asleep where it was released");
+                    FocusMode.Stop();
+                    foreach(var window in live.ToArray())
+                        typeof(Form).GetMethod("OnFormClosed",flags).Invoke(window,new object[]{new FormClosedEventArgs(CloseReason.WindowsShutDown)});
+                }
+                using(var pets=new CalendarPets(dir,()=>state,fail)){
+                    pets.Restore();
+                    var live=(List<DesktopPet.PetHost>)active.GetValue(pets);
+                    Check(live.Select(p=>p.Kind.Id).SequenceEqual(new[]{"cat","dog"}),"Windows shutdown preserves the entire roster for the next launch");
+                    live[1].Close();
+                    Check(pets.BackupPreferences().pets.Length==1,"sending a pet away still removes it from the persisted roster");
+                }
+            }finally{FocusMode.Stop();Directory.Delete(dir,true);}
         }
 
         static void DateTyping(){

@@ -48,6 +48,7 @@ namespace PetCalendarDesktop {
         readonly AlarmPopup popup=new AlarmPopup();
         readonly SoundPlayer sound;
         readonly CalendarWidget widget;
+        internal static readonly Version AppVersion=new Version(typeof(DesktopHost).Assembly.GetName().Version.ToString(3));
         readonly StickyNotes notes;
         readonly ToolStripMenuItem widgetMenu,petToggle,petAdd;
         readonly CalendarPets pets;
@@ -91,7 +92,11 @@ namespace PetCalendarDesktop {
             view=new CalendarView(this,store,prefs){Dock=DockStyle.Fill};view.WindowAction+=WindowAction;Controls.Add(view);
             widget=new CalendarWidget(store,ApplyHotkey,(id,date)=>{ShowCalendar();view.OpenFromHost(id,date);},Log);widget.Icon=Icon;
             notes=new StickyNotes(dataDir,Log);notes.EventFromLine+=line=>{ShowCalendar();BeginInvoke(new Action(()=>view.NewEventFromText(line)));};notes.TaskFromLine=line=>view.AddTaskText(line);widget.NoteRequested+=()=>notes.Request(widget.Visible?widget.Bounds:(Rectangle?)null);
-            menu.Items.Add("캘린더 열기",null,delegate{ShowCalendar();});menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("캘린더 열기",null,delegate{ShowCalendar();});
+            menu.Items.Add("다가오는 7일",null,delegate{ShowCalendar();view.OpenUpcoming();});
+            menu.Items.Add("중요한 일정 · D-day",null,delegate{ShowCalendar();view.OpenFromHost("@dday",null);});
+            menu.Items.Add("스티커 메모",null,delegate{OpenStickyNotes();});
+            menu.Items.Add(new ToolStripSeparator());
             widgetMenu=new ToolStripMenuItem("바탕화면 위젯",null,delegate{if(widget.EnabledPreference)widget.HideWidget();else widget.ShowWidget();});widgetMenu.Checked=widget.EnabledPreference;menu.Items.Add(widgetMenu);
             widget.VisibilityPreferenceChanged+=delegate{widgetMenu.Checked=widget.EnabledPreference;view.WidgetChanged();};
             var petMenu=new ToolStripMenuItem("데스크톱 펫");
@@ -244,6 +249,7 @@ namespace PetCalendarDesktop {
         void SyncSurfaces(){bool visible=Visible&&WindowState!=FormWindowState.Minimized;DialogForm.SetAllVisible(visible);Toasts.SetVisible(visible);if(visible)DialogForm.RelayoutAll();}
         protected override void OnVisibleChanged(EventArgs e){base.OnVisibleChanged(e);SyncSurfaces();}
         protected override void OnMove(EventArgs e){base.OnMove(e);if(view!=null){Toasts.Layout();DialogForm.RelayoutAll();}}
+        internal void OpenStickyNotes(){notes.Request(Visible&&WindowState!=FormWindowState.Minimized?Bounds:(Rectangle?)null);}
         public void ShowCalendar(){Show();if(WindowState==FormWindowState.Minimized)SetWindowMode(FormWindowState.Normal);Activate();if(!SetForegroundWindow(Handle)){uint process;uint foreground=GetWindowThreadProcessId(GetForegroundWindow(),out process),own=GetCurrentThreadId();bool attached=foreground!=0&&foreground!=own&&AttachThreadInput(own,foreground,true);try{SetForegroundWindow(Handle);}finally{if(attached)AttachThreadInput(own,foreground,false);}}if(DialogForm.Open.Count>0)DialogForm.Open[DialogForm.Open.Count-1].Activate();else view.Focus();view.Invalidate();while(deferredReminders.Count>0){var reminder=deferredReminders.Dequeue();if(!pets.CanNotify||!store.Snapshot.settings.desktopPopups)view.Reminder(reminder.Key,reminder.Value);}}
         public void Toggle(){IntPtr front=GetForegroundWindow();bool ours=front==Handle||DialogForm.Open.Any(d=>d.IsHandleCreated&&d.Handle==front);if(Visible&&ours&&WindowState!=FormWindowState.Minimized)Hide();else ShowCalendar();}
         public void ShowWidget(){widget.ShowWidget();}

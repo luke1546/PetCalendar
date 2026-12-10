@@ -65,7 +65,6 @@ namespace PetCalendarDesktop {
         }
         internal List<Occurrence> SelectedRows(){return RowsFor(selected);}
         internal List<Occurrence> RowsFor(string key){List<Occurrence> rows;if(MonthIndex().TryGetValue(key,out rows))return rows;rows=Rules.Occurrences(state.events.Where(Matches),key,key,false).Where(o=>String.CompareOrdinal(o.startDate,key)<=0&&String.CompareOrdinal(o.endDate,key)>=0).ToList();rows.Sort(CompareDay);return rows;}
-        int TodayCount(){string today=Rules.Key(DateTime.Today);return Rules.Occurrences(state.events,today,today,false).Count(o=>String.CompareOrdinal(o.startDate,today)<=0&&String.CompareOrdinal(o.endDate,today)>=0);}
         List<CalendarEvent> SearchFound(){if(searchCache!=null&&searchState==state&&searchToken==filter+"|"+search)return searchCache;searchState=state;searchToken=filter+"|"+search;return searchCache=state.events.Where(Matches).OrderBy(e=>e.startDate,StringComparer.Ordinal).ToList();}
         string VisibleCount(){
             var parts=month.Split('-');int year=int.Parse(parts[0]),mon=int.Parse(parts[1]);
@@ -107,10 +106,6 @@ namespace PetCalendarDesktop {
         void MonthMove(int amount){var next=Rules.Date(month+"-01").AddMonths(amount);month=Rules.Key(next).Substring(0,7);selected=month+"-01";limits["day"]=pageSizes["day"];dayScroll.Offset=0;Render();}
         void CellClick(string key,bool selectOnly){bool same=selected==key;JumpTo(key);if(same&&!selectOnly)OpenEvent(null,selected,false);}
         void ApplySearch(){string value=searchBox.Text.Trim().ToLower(Rules.Korean);if(value==search)return;search=value;limits["search"]=pageSizes["search"];limits["day"]=pageSizes["day"];searchScroll.Offset=0;Render();}
-        void FocusTasks(){
-            if(!m.Fit){pageScroll.Offset=Math.Max(0,taskPanel.Y+taskPanel.Height/2-Height/2);pageScroll.Clamp();PlaceChildren();}
-            taskTitle.Focus();highlight=DateTime.UtcNow;var pulse=new Timer{Interval=33};pulse.Tick+=delegate{var r=Page(taskPanel);r.Inflate(P(6),P(6));Invalidate(r);if((DateTime.UtcNow-highlight).TotalSeconds>2.1){pulse.Stop();pulse.Dispose();Invalidate(r);}};pulse.Start();}
-        DateTime highlight;
         // ---------- Saving ----------
         internal static CalendarState Clone(CalendarState value){return Codec.Read<CalendarState>(Codec.Json(value));}
         static string ErrorOf(object body){try{var o=Codec.Object(Codec.Json(body));object e;return o!=null&&o.TryGetValue("error",out e)?e as string:null;}catch{return null;}}
@@ -222,7 +217,7 @@ namespace PetCalendarDesktop {
         // latest one (so Ctrl+Z and the button agree); otherwise it falls back to a targeted restore.
         internal void UndoToast(string title,string detail,Func<Task<bool>> restore,string restored="삭제를 되돌렸어요"){
             var entry=LastRecorded;
-            var toast=Toasts.Show(title,detail,"info",10000,"되돌리기",async()=>{if(entry!=null&&LastRecorded==entry)return await Undo(entry);return await restore();},restored);
+            var toast=Toasts.Show(title,detail,"info",5000,"되돌리기",async()=>{if(entry!=null&&LastRecorded==entry)return await Undo(entry);return await restore();},restored);
             if(toast!=null)toast.Entry=entry;
         }
         internal Task<bool> Confirm(string title,string text,string label="확인"){

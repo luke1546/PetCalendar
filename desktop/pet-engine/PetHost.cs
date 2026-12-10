@@ -147,10 +147,13 @@ namespace DesktopPet {
             menu.Opening+=delegate { menuOpen=true;if(snackItem!=null&&SnackLabel!=null)snackItem.Text=SnackLabel();if(identity!=null&&IdentityDetail!=null)identity.Text=IdentityText()+IdentityDetail();if(pauseItem!=null)pauseItem.Checked=Cat.Paused;if(sleepItem!=null)sleepItem.Text=Cat.Sleeping?"깨우기":"잠자기";for(int i=0;i<personalities.Count;i++)personalities[i].Checked=Personality==i+1;foreach(var item in sizeItems)item.Checked=(int)item.Tag==dip; };
             menu.Closed+=delegate {menuOpen=false;lastTick=World.Now;accumulator=0;SimulationLoop.Wake();};
         }
+        internal Func<bool> RestRequested;
+        bool resting,wasSleeping;
+        bool ShouldRest{get{return RestRequested!=null&&RestRequested();}}
         internal int PreferredInterval {
             get {
                 if(dragging || Cat.Held)return 16;
-                if(systemHidden || Cat.Paused || SimulationLoop.Suspended || menuOpen)return 100;
+                if(systemHidden || Cat.Paused || SimulationLoop.Suspended || menuOpen || resting)return 100;
                 if(Cat.Support==null || Cat.State==Pose.Walk || Cat.State==Pose.Crouch || Cat.State==Pose.Land)return 16;
                 return Cat.State==Pose.Sleep?100:33;
             }
@@ -188,6 +191,14 @@ namespace DesktopPet {
                 Point cursor=Cursor.Position;Cat.X=cursor.X+grabX;Cat.Y=cursor.Y+grabY;
                 samples.Add(new Sample{Point=cursor,Time=now});samples.RemoveAll(s=>now-s.Time>.12);
                 ResizeCat();
+            }
+            if(ShouldRest&&!Cat.Held){
+                RestAtCurrentPosition(dt);
+                accumulator=0;DrawCat(false);return;
+            }
+            if(resting){
+                resting=false;
+                if(!wasSleeping)Cat.Wake();
             }
             accumulator+=dt;
             // Step by the real frame time (in <=1/120 s slices) so motion is even at 60, 120 or 144 Hz.
@@ -246,7 +257,7 @@ namespace DesktopPet {
                 Cat.X=p.X+grabX;Cat.Y=p.Y+grabY;
                 var recent=samples.Where(s=>now-s.Time<=.1).ToList();double vx=0,vy=0;
                 if(recent.Count>=2 && now-recent[0].Time>=.008) {double elapsed=now-recent[0].Time;vx=(p.X-recent[0].Point.X)/elapsed*.65;vy=(p.Y-recent[0].Point.Y)/elapsed*.65;}
-                Cat.Release(vx,vy);
+                ReleaseDrag(vx,vy);
             }else {
                 Cat.Wake();var point=Cursor.Position;double now=World.Now;
                 doubleClicked=(now-lastClickAt)*1000<=SystemInformation.DoubleClickTime && Math.Abs(point.X-lastClickPoint.X)<=SystemInformation.DoubleClickSize.Width/2 && Math.Abs(point.Y-lastClickPoint.Y)<=SystemInformation.DoubleClickSize.Height/2;
@@ -257,7 +268,16 @@ namespace DesktopPet {
             if(doubleClicked&&SpeechDoubleClicked!=null)SpeechDoubleClicked();
         }
         protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e);if(!Capture && press)CancelDrag(); }
-        void CancelDrag() {if(dragging)Cat.Release(0,0);press=dragging=false;Capture=false;samples.Clear();}
+        void RestAtCurrentPosition(double dt){
+            if(!resting){resting=true;wasSleeping=Cat.Sleeping;}
+            Cat.RestInPlace(dt);
+        }
+        void ReleaseDrag(double vx,double vy){
+            bool shouldRest=ShouldRest;
+            Cat.Release(shouldRest?0:vx,shouldRest?0:vy);
+            if(shouldRest){resting=false;RestAtCurrentPosition(0);}
+        }
+        void CancelDrag() {if(dragging)ReleaseDrag(0,0);press=dragging=false;Capture=false;samples.Clear();}
         protected override void WndProc(ref Message m) {
             if(m.Msg==0x21) {m.Result=new IntPtr(3);return;} // MA_NOACTIVATE
             if(m.Msg==0x2E0) {World.Invalidate();nextWorld=0;return;}

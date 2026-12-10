@@ -14,12 +14,11 @@ namespace PetCalendarDesktop {
     sealed class Metrics {
         public bool Fit,Short,Narrow,Wide,Single,Tight;
         public float ShellT,ShellX,ShellB,MastPadB,MastMarB,Brand,H1;
-        public float CardGap,CardMarB,CardMinH,CardPadY,CardPadX,Stat,Deadline,H3,CardInner,StatIconGap;public bool CardIcons,DeadlineIcon;
         public float WsGap,SideW;
         public float TbT,TbX,TbB,MonthH2;public bool English;public float MonthGap,AddMargin,AddPadX;public bool AddKbd;
         public float FtX,FtB,ChipPadX,SearchW;
         public float WkY,WkX;
-        public float CellT,CellB,CellX,DayTopH,DayTopMB,DayNum,DayNumCss,ChipFont,ChipLH,MorePadT,GridMinRow;
+        public float CellT,CellB,CellX,DayTopH,DayTopMB,DayNum,DayNumCss,ChipFont,MorePadT,GridMinRow;
         public float BottomY,BottomX;
         public float SideGap,SecT,SecX,SecB;public bool Kicker;
         public float EmptyT,EmptyB,EmptyDraw,EmptyIcon,EmptyDrawMB;
@@ -28,17 +27,14 @@ namespace PetCalendarDesktop {
             // The window always fits on one screen (no page scrolling); narrower windows
             // slim the sidebar and gutters instead of stacking panels.
             Fit=true;Tight=w<1000;Short=h<=760;Narrow=w<=1250;Wide=w>=1600;Single=false;
-            if(Fit){ShellT=Short?12:18;ShellX=Tight?16:28;ShellB=Short?8:10;MastPadB=Short?8:13;MastMarB=Short?11:16;Brand=Short?34:40;H1=Short?22:24;
-                CardGap=Tight?12:17;CardMarB=Short?12:18;CardMinH=Short?60:78;CardPadY=Short?10:14;CardPadX=Short?16:20;Stat=Short?28:34;}
-            else{ShellT=Narrow?24:(Wide?35:28);ShellX=Narrow?24:38;ShellB=Narrow?24:18;MastPadB=22;MastMarB=22;Brand=46;H1=26;
-                CardGap=Single?15:19;CardMarB=27;CardMinH=104;CardPadY=Single?18:(Narrow?19:21);CardPadX=Single?16:(Narrow?19:24);Stat=Single?34:(Narrow?36:40);}
-            Deadline=Narrow?22:25;H3=Single?12:(Narrow?13:14);CardInner=Narrow?8:16;StatIconGap=Narrow?5:14;CardIcons=!Tight;DeadlineIcon=!Narrow;
+            if(Fit){ShellT=Short?12:18;ShellX=Tight?16:28;ShellB=Short?8:10;MastPadB=Short?8:13;MastMarB=Short?11:16;Brand=Short?34:40;H1=Short?22:24;}
+            else{ShellT=Narrow?24:(Wide?35:28);ShellX=Narrow?24:38;ShellB=Narrow?24:18;MastPadB=22;MastMarB=22;Brand=46;H1=26;}
             WsGap=Fit?(Tight?14:20):(Narrow?18:22);SideW=Wide?330:(Tight?250:(Narrow?280:310));
             if(Fit){TbT=Short?10:15;TbX=Short?14:18;TbB=Short?8:12;FtX=Short?14:18;FtB=Short?8:12;WkY=Short?7:9;WkX=12;}
             else{TbT=Narrow?19:22;TbX=Narrow?15:22;TbB=Narrow?15:17;FtX=Narrow?15:22;FtB=Narrow?15:18;WkY=Narrow?11:12;WkX=Narrow?10:13;}
             MonthH2=Narrow?23:26;English=!Narrow;MonthGap=Narrow?8:12;AddMargin=Narrow?4:9;AddPadX=Narrow?10:14;AddKbd=!Narrow;ChipPadX=Narrow?6:8;SearchW=Tight?128:(Narrow?158:195);
-            if(Fit){CellT=Short?3:6;CellB=Short?3:6;CellX=Short?4:5;DayTopH=Short?20:23;DayTopMB=Short?2:3;DayNum=Short?20:23;DayNumCss=Short?11:12;ChipFont=10;ChipLH=1.2f;MorePadT=3;}
-            else{CellT=Narrow?7:9;CellB=Narrow?7:8;CellX=Narrow?4:6;DayTopH=24;DayTopMB=6;DayNum=23;DayNumCss=12;ChipFont=Narrow?9:10;ChipLH=1.25f;MorePadT=4;}
+            if(Fit){CellT=3;CellB=3;CellX=Short?4:5;DayTopH=Short?20:23;DayTopMB=2;DayNum=Short?20:23;DayNumCss=Short?11:12;ChipFont=10;MorePadT=3;}
+            else{CellT=Narrow?7:9;CellB=Narrow?7:8;CellX=Narrow?4:6;DayTopH=24;DayTopMB=6;DayNum=23;DayNumCss=12;ChipFont=Narrow?9:10;MorePadT=4;}
             GridMinRow=Wide?112:(Narrow&&!Single?100:105);
             BottomY=Fit?9:12;BottomX=Fit?14:17;
             SideGap=Fit?(Short?10:14):(Wide?22:19);
@@ -75,7 +71,7 @@ namespace PetCalendarDesktop {
         internal Dictionary<string,string> holidays=new Dictionary<string,string>();
         float s=1;int ty;readonly Stack<KeyValuePair<int,Rectangle>> frames=new Stack<KeyValuePair<int,Rectangle>>();Rectangle clip;
         // Layout rectangles in page coordinates.
-        Rectangle shell,masthead,summary,banner,workspace,calendarPanel,sidebar,dayPanel,taskPanel,notifCard,footer,gridRect,searchRect,bottomRect,weekdaysRect,toolbarRect,filterRect,searchBoxRect,dayList,taskList,taskEntry,taskBottom,progressRect;
+        Rectangle shell,masthead,banner,workspace,calendarPanel,sidebar,dayPanel,taskPanel,notifCard,footer,gridRect,searchRect,bottomRect,weekdaysRect,toolbarRect,filterRect,searchBoxRect,dayList,taskList,taskEntry,taskBottom,progressRect;
         int rows,pageHeight;
         ToolbarPlan toolbar;Rectangle toolbarTitle,bottomHintBox,bottomCountBox;
         public event Action<string> WindowAction;
@@ -138,8 +134,6 @@ namespace PetCalendarDesktop {
             float brandText=LH(11,700)+4*s+Css(m.H1)*1.3f*s;float stamp=LH(12)+4*s+F(20,400,null,"mono").GetHeight();
             int mastContent=(int)Math.Ceiling(Math.Max(Math.Max(m.Brand*s,brandText),Math.Max(stamp,36*s)));
             masthead=new Rectangle(shell.X,y,shell.Width,mastContent+P(m.MastPadB)+P(2));y=masthead.Bottom+P(m.MastMarB);
-            int cardH=(int)Math.Max(P(m.CardMinH),SummaryContent()+2*P(m.CardPadY)+2*s);
-            summary=new Rectangle(shell.X,y,shell.Width,cardH);y=summary.Bottom+P(m.CardMarB);
             if(bannerVisible){int bh=(int)Math.Ceiling(Math.Max(LH(12),36*s)+24*s+3*s);banner=new Rectangle(shell.X,y,shell.Width,bh);y=banner.Bottom+P(m.BannerMB);}else banner=Rectangle.Empty;
             int footH=(int)Math.Ceiling(Math.Max(P(m.FootMinH)-P(m.FootT),LH(10)))+P(m.FootT);
             var range=RangeForMonth();rows=range.Value/7;
@@ -163,7 +157,7 @@ namespace PetCalendarDesktop {
                 dayPanel=new Rectangle(sidebar.X,y,sideW,dayH);taskPanel=new Rectangle(sidebar.X,dayPanel.Bottom+sg,sideW,taskH);notifCard=new Rectangle(sidebar.X,taskPanel.Bottom+sg,sideW,notifH);
                 footer=new Rectangle(shell.X,y+wsH,shell.Width,footH);pageHeight=Height;
             }else{
-                int rowH=GridRowHeights(calW).Sum();int searchH=search.Length>0?Math.Min(SearchContentHeight(calW),P(330)):0;
+                int rowH=GridRowHeights(range.Key,MonthIndex()).Sum();int searchH=search.Length>0?Math.Min(SearchContentHeight(calW),P(330)):0;
                 calendarPanel=new Rectangle(shell.X,y,calW,chrome+rowH+searchH);
                 LayoutCalendarPanel(toolbarH,filterH,weekH,rowH,searchH,bottomH);
                 int sg=P(m.SideGap);
@@ -236,7 +230,6 @@ namespace PetCalendarDesktop {
             }
             return plan;
         }
-        int SummaryContent(){float left=LH(9,700)+6*s+LH(m.H3,700);float right=Css(m.Stat)*s;return (int)Math.Ceiling(Math.Max(left,right));}
         int NotificationHeight(int width){
             bool enabled=state.settings.desktopPopups;float py=enabled?10:m.NotifY;
             float text=Css(11)*1.33f*s+(enabled?0:4*s+LH(11));return (int)Math.Ceiling(Math.Max(text,20*s)+2*py*s+2*s);
@@ -264,17 +257,29 @@ namespace PetCalendarDesktop {
             taskDue.SetBounds(taskBottom.X+labelW,taskBottom.Y+(taskBottom.Height-dueH)/2-off,Math.Min(P(105),taskDue.ContentWidth()),dueH);
             bool fitVisible=true;searchBox.Visible=taskTitle.Visible=taskDue.Visible=fitVisible;
         }
-        int[] GridRowHeights(int width){
-            var heights=new int[rows];var range=RangeForMonth();var index=MonthIndex();int cellW=width/7;
-            for(int r=0;r<rows;r++){int h=P(m.GridMinRow);for(int c=0;c<7;c++){string key=Rules.AddDays(range.Key,r*7+c);h=Math.Max(h,CellNatural(key,index));}heights[r]=h;}
+        int[] GridRowHeights(string first,Dictionary<string,List<Occurrence>> index){
+            var heights=new int[rows];
+            int header=P(m.CellT)+P(m.DayTopH)+P(m.DayTopMB)+P(m.CellB);
+            int stride=ChipStride(),holiday=HolidayHeight(),overflow=OverflowHeight();
+            for(int r=0;r<rows;r++){
+                int h=m.Fit?header:P(m.GridMinRow);
+                for(int c=0;c<7;c++){
+                    string key=Rules.AddDays(first,r*7+c);
+                    List<Occurrence> items;int count=index.TryGetValue(key,out items)?items.Count:0;
+                    h=Math.Max(h,header+(holidays.ContainsKey(key)?holiday:0)+Math.Min(count,5)*stride+(count>5?overflow:0));
+                }
+                heights[r]=h;
+            }
             return heights;
         }
-        int ChipHeight(){return (int)Math.Ceiling(Math.Max(Css(m.ChipFont)*m.ChipLH*s,12*s)+6*s);}
-        int CellNatural(string key,Dictionary<string,List<Occurrence>> index){
-            List<Occurrence> items;index.TryGetValue(key,out items);int count=items==null?0:items.Count;bool holiday=holidays.ContainsKey(key);
-            int fontSpace=0;int slots=Math.Max(0,3-(holiday?1:0)-fontSpace);
-            int h=P(m.CellT)+P(m.DayTopH)+P(m.DayTopMB)+P(m.CellB);if(holiday)h+=(int)Math.Ceiling(Css(10)*1.3f*s+2*s);
-            h+=Math.Min(count,slots)*(ChipHeight()+P(3));if(count>slots)h+=(int)Math.Ceiling(Css(11)*m.ChipLH*s+m.MorePadT*s);return h;
+        int ChipHeight(){return (int)Math.Ceiling(Math.Max(LH(m.ChipFont,600),12*s)+3*s);}
+        int ChipStride(){return ChipHeight()+P(2);}
+        int HolidayHeight(){return (int)Math.Ceiling(LH(10))+P(2);}
+        int OverflowHeight(){return (int)Math.Ceiling(LH(10))+P(m.MorePadT);}
+        int CellSlots(int available,int count){
+            int stride=ChipStride();
+            if(count<=available/stride)return count;
+            return Math.Min(count,Math.Max(0,(available-OverflowHeight())/stride));
         }
         // ---------- Painting ----------
         void Push(int dy,Rectangle area){frames.Push(new KeyValuePair<int,Rectangle>(ty,clip));var a=area;a.Offset(0,ty);clip=Rectangle.Intersect(clip,a);ty+=dy;}
@@ -318,11 +323,10 @@ namespace PetCalendarDesktop {
             string common=s+"|"+DesktopTheme.TextScale+DesktopTheme.FontKey+DesktopTheme.BoldText+"|"+Width+"x"+Height+"|"+pageScroll.Offset+"|"+Interactive(c)+"|";
             switch(name){
                 case "masthead":return common+todayText+"|"+clockText+"|"+maximized+"|"+FocusMode.Active+FocusMode.Left();
-                case "summary":return common+dataStamp+"|"+today;
                 case "banner":return common+bannerText;
                 case "calendar":return common+dataStamp+"|"+today+"|"+month+"|"+filter+"|"+search+"|"+limits["search"]+"|"+searchBox.Focused+"|"+searchScroll.Offset+"|"+searchScroll.Hover+"|"+searchScroll.Dragging+"|"+dropDate+"|"+weekView+"|"+(weekView?selected:"");
                 case "day":return common+dataStamp+"|"+today+"|"+selected+"|"+filter+"|"+search+"|"+limits["day"]+"|"+dayScroll.Offset+"|"+dayScroll.Hover+"|"+dayScroll.Dragging;
-                case "task":if((DateTime.UtcNow-highlight).TotalSeconds<2.2)return null;return common+dataStamp+"|"+today+"|"+limits["tasks"]+"|"+taskScroll.Offset+"|"+taskScroll.Hover+"|"+taskScroll.Dragging+"|"+taskTitle.Focused+"|"+saving;
+                case "task":return common+dataStamp+"|"+today+"|"+limits["tasks"]+"|"+taskScroll.Offset+"|"+taskScroll.Hover+"|"+taskScroll.Dragging+"|"+taskTitle.Focused+"|"+saving;
                 case "notif":return common+dataStamp;
                 // The footer touches the panels above it (and is cheap), so it is drawn directly.
             }
@@ -356,7 +360,7 @@ namespace PetCalendarDesktop {
                 c.Dib.BlitTo(g,cap.Location);
                 sectionHits.Add(new KeyValuePair<string,List<Hit>>(name,c.Hits));
             };
-            section("masthead",masthead,PaintMasthead);section("summary",summary,PaintSummary);
+            section("masthead",masthead,PaintMasthead);
             if(bannerVisible)section("banner",banner,PaintBanner);
             section("calendar",calendarPanel,PaintCalendarPanel);section("grid",gridRect,PaintGrid);section("day",dayPanel,PaintDayPanel);section("task",taskPanel,PaintTaskPanel);
             section("notif",notifCard,PaintNotification);section("footer",footer,PaintFooter);
@@ -391,11 +395,22 @@ namespace PetCalendarDesktop {
             var petScreen=petButton;petScreen.Offset(0,ty);AddHit("add-pet",petButton,()=>ShowPetMenu(petScreen),"펫 추가하기");FocusRing(g,"add-pet",petButton,9*s);
             x-=P(16)+ib;var focusButton=new Rectangle(x,cy-ib/2,ib,ib);bool focusOn=FocusMode.Active;
             if(focusOn)ButtonBox(g,"focus",focusButton,false,Ui.C("#ffe1b8"),DesktopTheme.Orange);else ButtonBox(g,"focus",focusButton,false);
-            Ui.Icon(g,"clock",new RectangleF(focusButton.X+8*s,focusButton.Y+8*s,20*s,20*s),focusOn?Ui.C("#c85029"):DesktopTheme.Ink);
+            Ui.Icon(g,"sleep",new RectangleF(focusButton.X+8*s,focusButton.Y+8*s,20*s,20*s),focusOn?Ui.C("#c85029"):DesktopTheme.Ink);
             var focusScreen=focusButton;focusScreen.Offset(0,ty);AddHit("focus",focusButton,()=>ShowFocusMenu(focusScreen),focusOn?"집중 모드 · "+FocusMode.Left()+" 남음":"집중 모드 · 펫이 낮잠을 자고 잡담을 쉬어요");FocusRing(g,"focus",focusButton,9*s);
+            const string memo="메모";
+            var memoFont=F(11,700,memo);int memoW=Ui.Width(memo,memoFont)+P(37);
+            x-=P(12)+memoW;var memoButton=new Rectangle(x,cy-ib/2,memoW,ib);
+            ButtonBox(g,"sticky-notes",memoButton,false);
+            Ui.Icon(g,"note",new RectangleF(x+9*s,memoButton.Y+9*s,18*s,18*s),DesktopTheme.Ink);
+            Ui.Text(g,memo,memoFont,new Rectangle(x+P(30),memoButton.Y,memoButton.Width-P(34),ib),DesktopTheme.Ink,TextFormatFlags.VerticalCenter);
+            AddHit("sticky-notes",memoButton,()=>{if(host!=null)host.OpenStickyNotes();},"스티커 메모");
+            FocusRing(g,"sticky-notes",memoButton,9*s);
             x-=P(16);var dateFont=F(12,400,todayText);var clockFont=F(20,400,null,"mono");int dh=(int)Math.Ceiling(dateFont.GetHeight()),ch=(int)Math.Ceiling(clockFont.GetHeight());int sy=cy-(dh+P(4)+ch)/2;
-            int dw=Ui.Width(todayText,dateFont);Ui.Text(g,todayText,dateFont,new Rectangle(x-dw-2,sy,dw+2,dh),Ui.C("#71644f"),TextFormatFlags.Right|TextFormatFlags.VerticalCenter);
-            float cw=Ui.SpacedWidth(clockText,clockFont,1.5f*s)+1.5f*s;Ui.Spaced(g,clockText,clockFont,x-cw,sy+dh+P(4),ch,DesktopTheme.Ink,1.5f*s);
+            int dw=Ui.Width(todayText,dateFont);float cw=Ui.SpacedWidth(clockText,clockFont,1.5f*s)+1.5f*s;
+            if(x-Math.Max(dw,cw)>=tx+Math.Max(Ui.Width("일정과 함께하는 작은 친구",eyebrow),titleW+paw)+P(12)){
+                Ui.Text(g,todayText,dateFont,new Rectangle(x-dw-2,sy,dw+2,dh),Ui.C("#71644f"),TextFormatFlags.Right|TextFormatFlags.VerticalCenter);
+                Ui.Spaced(g,clockText,clockFont,x-cw,sy+dh+P(4),ch,DesktopTheme.Ink,1.5f*s);
+            }
             using(var b=new SolidBrush(DesktopTheme.Ink))g.FillRectangle(b,r.X,r.Bottom-P(2),r.Width,P(2));
         }
         void ButtonBox(Graphics g,string id,Rectangle r,bool primary,Color? fill=null,Color? border=null,float radius=9){
@@ -405,37 +420,6 @@ namespace PetCalendarDesktop {
         }
         int KbdWidth(string text,float css){return Math.Max(P(css<10?15:19),Ui.Width(text,F(css,400,null,"mono"))+P(10));}
         void Kbd(Graphics g,string text,Rectangle r,float css,bool primary=false){Ui.Box(g,r,4*s,primary?Ui.Mix(DesktopTheme.Orange,Color.White,.31f):Ui.Mix(Ui.C("#f6f0e3"),Color.White,.31f),primary?Ui.Mix(DesktopTheme.Orange,Ui.C("#8e442c"),.36f):Ui.C("#d6c9b0"),s);Ui.Text(g,text,F(css,400,null,"mono"),r,Ui.C(primary?"#51311f":"#6e604d"),TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);}
-        void PaintSummary(Graphics g){
-            int gap=P(m.CardGap);float total=summary.Width-2*gap;int w1=(int)(total/3.12f),w3=(int)total-2*w1;
-            var cards=new[]{new Rectangle(summary.X,summary.Y,w1,summary.Height),new Rectangle(summary.X+w1+gap,summary.Y,w1,summary.Height),new Rectangle(summary.X+2*w1+2*gap,summary.Y,w3,summary.Height)};
-            string today=Rules.Key(DateTime.Today);var target=deadlineTarget;
-            string[] ids={"today-card","task-card","deadline-card"};
-            for(int i=0;i<3;i++){
-                var r=cards[i];bool hover=Hover(ids[i]);var box=new RectangleF(r.X,r.Y,r.Width,r.Height);if(hover)box.Offset(-1*s,-2*s);
-                Color fill=i==0?Ui.C("#ffdc72"):i==1?Ui.C("#c5e5b6"):target==null?Ui.C("#fff9ee"):Ui.C("#ffc6d4");
-                var shadow=box;float so=hover?3*s:2*s;shadow.Offset(so,so);Ui.Fill(g,shadow,15*s,DesktopTheme.Frame);Ui.Box(g,box,15*s,fill,DesktopTheme.Frame,s);
-                int px=P(m.CardPadX)+P(1),inner=(int)box.Width-2*px;int x=(int)box.X+px;int cy=(int)(box.Y+box.Height/2);
-                // Right: stat value.
-                string value=i==0?TodayCount().ToString():i==1?state.tasks.Count(t=>!t.done).ToString():(target==null?"선택":Rules.Dday(target.startDate,today));
-                string unit=i==0?"건":i==1?"개":null;bool showIcon=m.CardIcons&&(i<2||m.DeadlineIcon);
-                var valueFont=i==2?F(m.Deadline,800,value):F(m.Stat,800,value);float spacing=i==2?-0.7f*s:-2f*s;var unitFont=F(12);
-                float vw=Ui.SpacedWidth(value,valueFont,spacing)+spacing,uw=unit==null?0:Ui.Width(unit,unitFont),iw=showIcon?29*s:0;float statGap=i==2?4*s:6*s;
-                float statW=vw+(unit!=null?statGap+uw:0)+(showIcon?m.StatIconGap*s+statGap+iw:0);
-                float sx=box.Right-px-statW;int vh=(int)Math.Ceiling(valueFont.GetHeight());float baseline=cy+Ui.Ascent(valueFont)-vh/2f;
-                Color valueInk=i==2&&target==null?Ui.C("#837866"):DesktopTheme.Ink;
-                Ui.Spaced(g,value,valueFont,sx,cy-vh/2,vh,valueInk,spacing);float cx=sx+vw;
-                if(unit!=null){cx+=statGap;int uh=(int)Math.Ceiling(unitFont.GetHeight());Ui.Text(g,unit,unitFont,new Rectangle((int)cx,(int)(baseline-Ui.Ascent(unitFont)),(int)uw+3,uh),DesktopTheme.Ink);cx+=uw;}
-                if(showIcon){cx+=statGap+m.StatIconGap*s;Ui.Icon(g,i==0?"calendar":i==1?"check":"flag",new RectangleF(cx,cy-iw/2,iw,iw),Ui.Fade(DesktopTheme.Ink,fill,.65f),1.6f);}
-                // Left: kicker + h3.
-                int leftW=(int)(sx-x-m.CardInner*s);string kicker=i==0?"TODAY":i==2?"중요한 일정 · D-DAY":null;string title=i==0?"오늘의 일정":i==1?"남은 할 일":target==null?"일정을 선택하세요":target.@event.title;
-                var kf=F(9,700,kicker);var tf=F(m.H3,700,title);int kh=kicker==null?0:(int)Math.Ceiling(kf.GetHeight()),th=(int)Math.Ceiling(tf.GetHeight());int blockH=kh+(kicker==null?0:P(6))+th;int ly=cy-blockH/2;
-                if(kicker!=null){Ui.Spaced(g,kicker,kf,x,ly,kh,Ui.C("#665b4c"),1.4f*s);ly+=kh+P(6);}
-                Ui.Text(g,title,tf,new Rectangle(x,ly,Math.Max(1,leftW),th),DesktopTheme.Ink,TextFormatFlags.EndEllipsis|TextFormatFlags.VerticalCenter);
-                Action click=i==0?(Action)(()=>{JumpTo(Rules.Key(DateTime.Today));OpenUpcoming();}):i==1?(Action)FocusTasks:(Action)OpenDdayDialog;
-                string tip=i==2?(target!=null?target.@event.title+" · "+FormatDay(target.startDate)+" · 클릭하여 D-day 일정 변경":"클릭하여 달력에서 중요한 일정 선택"):null;
-                AddHit(ids[i],r,click,tip,Rectangle.Inflate(r,P(4),P(4)));FocusRing(g,ids[i],box,15*s);
-            }
-        }
         void PaintBanner(Graphics g){
             var r=banner;Ui.Box(g,r,9*s,Ui.C("#fff0e9"),Ui.C("#c05b46"),1.5f*s);var font=F(12,400,bannerText);
             int x=r.X+P(15.5f),right=r.Right-P(15.5f);var close=F(20);int cw=Ui.Width("×",close);var closeRect=new Rectangle(right-cw,r.Y,cw,r.Height);
@@ -499,19 +483,38 @@ namespace PetCalendarDesktop {
             if(!bottomHintBox.IsEmpty)Ui.Text(g,weekView?"빈 시간을 누르거나 위아래로 끌어 일정 추가 · 날짜는 끌어서 옮기기":"날짜 선택 · 한 번 더 누르면 일정 추가 · 여러 날짜를 끌면 기간 일정",bf,bottomHintBox,Ui.C("#99886c"),TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
             Ui.Text(g,count,mf,bottomCountBox,Ui.C("#99886c"),TextFormatFlags.VerticalCenter|TextFormatFlags.Right);
         }
-        int[] RowHeights(){if(!m.Fit)return GridRowHeights(gridRect.Width);var h=new int[rows];for(int r=0;r<rows;r++)h[r]=gridRect.Height*(r+1)/rows-gridRect.Height*r/rows;return h;}
-        int Density(int rowHeight){float h=rowHeight/s;return m.Fit?(h<76?0:h<100?1:h<125?2:3):3;}
+        int[] RowHeights(string first,Dictionary<string,List<Occurrence>> index){
+            var natural=GridRowHeights(first,index);
+            if(!m.Fit)return natural;
+            var heights=new int[rows];var spare=new int[rows];var needed=new int[rows];
+            for(int r=0;r<rows;r++){
+                int h=gridRect.Height*(r+1)/rows-gridRect.Height*r/rows;
+                heights[r]=h;
+                spare[r]=Math.Max(0,h-Math.Max(natural[r],h*3/4));
+                needed[r]=Math.Max(0,natural[r]-h);
+            }
+            int spareTotal=spare.Sum(),neededTotal=needed.Sum(),transfer=Math.Min(spareTotal,neededTotal);
+            if(transfer==0)return heights;
+            // Borrow height only from rows that fit their dates and schedules, and keep at least 75% of their original height.
+            int donated=0,received=0,previous=0;
+            for(int r=0;r<rows;r++){
+                donated+=spare[r];received+=needed[r];
+                int difference=received*transfer/neededTotal-donated*transfer/spareTotal;
+                heights[r]+=difference-previous;previous=difference;
+            }
+            return heights;
+        }
         void PaintGrid(Graphics target){
             if(weekView){PaintWeek(target);return;}
             weekScroll.Content=0; // month view: no time-grid scrollbar to catch clicks
-            var range=RangeForMonth();var index=MonthIndex();string today=Rules.Key(DateTime.Today);var heights=RowHeights();int y=gridRect.Y;
+            var range=RangeForMonth();var index=MonthIndex();string today=Rules.Key(DateTime.Today);var heights=RowHeights(range.Key,index);int y=gridRect.Y;
             var numberFontCss=m.DayNumCss;var chipFont=F(m.ChipFont,600);var timeFont=F(10);int chipH=ChipHeight();
             for(int r=0;r<rows;r++){
-                int rowH=heights[r];int perDay=Density(rowH);
+                int rowH=heights[r];
                 for(int c=0;c<7;c++){
                     int x0=gridRect.X+gridRect.Width*c/7,x1=gridRect.X+gridRect.Width*(c+1)/7;var cell=new Rectangle(x0,y,x1-x0,rowH);
                     string key=Rules.AddDays(range.Key,r*7+c);List<Occurrence> items;if(!index.TryGetValue(key,out items))items=new List<Occurrence>();
-                    CachedCell(target,r*7+c,cell,key,items,today,perDay,g=>{
+                    CachedCell(target,r*7+c,cell,key,items,today,g=>{
                     bool same=key.StartsWith(month,StringComparison.Ordinal),isToday=key==today,isSel=key==selected;string holiday;holidays.TryGetValue(key,out holiday);
                     string id="cell-"+key;bool hover=Hover(id)||HoverIn(id);bool over=dropDate==key||InRange(key);
                     Color bg=over||isSel?Ui.C("#fff1d1"):hover?Ui.C("#fff8e9"):!same?Ui.C("#f8f4eb"):DesktopTheme.Card;
@@ -536,10 +539,10 @@ namespace PetCalendarDesktop {
                     if(hover||isSel||focusId==id)Ui.Icon(g,"plus",new RectangleF(addR.X+4*s,addR.Y+4.5f*s,13*s,13*s),Ui.C("#b8a88b"));
                     string newKey=key;var addHit=AddHit(id+"-add",addR,()=>{selected=newKey;month=newKey.Substring(0,7);Render();OpenEvent(null,newKey,false);},"일정 추가",Page(cell));if(addHit!=null)addHit.Focusable=false;
                     int iy=top.Bottom+P(m.DayTopMB);
-                    int fontSpace=DesktopTheme.TextScale>0&&m.Fit?1:0;int slots=Math.Max(0,perDay-(holiday!=null?1:0)-fontSpace);
-                    if(holiday!=null){bool est=int.Parse(key.Substring(0,4))>2027;var hf=F(10,400,holiday);int hh=(int)Math.Ceiling(Css(10)*1.3f*s);Ui.Text(g,holiday,hf,new Rectangle(cx+P(3),iy+P(1),cw-P(6),hh),Ui.C("#c35149"),TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);var hhit=AddHit(id+"-holiday",new Rectangle(cx,iy,cw,hh+P(2)),()=>CellClick(key,false),holiday+(est?" (예상 공휴일)":""),Page(cell));if(hhit!=null){hhit.Focusable=false;hhit.DropDate=key;}iy+=hh+P(2);}
-                    foreach(var o in items.Take(slots)){iy+=P(3);PaintChip(g,o,key,new Rectangle(cx,iy,cw,chipH),chipFont,timeFont);iy+=chipH;}
-                    if(items.Count>slots){string more=slots>0?"+"+(items.Count-slots)+"개 더 보기":"일정 "+items.Count+"개";var mf=F(11,400,more);int mh=(int)Math.Ceiling(Css(11)*m.ChipLH*s);var mr=new Rectangle(cx,iy,Math.Min(cw,Ui.Width(more,mf)+P(10)),mh+P(m.MorePadT));
+                    if(holiday!=null){bool est=int.Parse(key.Substring(0,4))>2027;var hf=F(10,400,holiday);int hh=HolidayHeight()-P(2);Ui.Text(g,holiday,hf,new Rectangle(cx+P(3),iy+P(1),cw-P(6),hh),Ui.C("#c35149"),TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);var hhit=AddHit(id+"-holiday",new Rectangle(cx,iy,cw,hh+P(2)),()=>CellClick(key,false),holiday+(est?" (예상 공휴일)":""),Page(cell));if(hhit!=null){hhit.Focusable=false;hhit.DropDate=key;}iy+=hh+P(2);}
+                    int slots=CellSlots(Math.Max(0,cell.Bottom-P(m.CellB)-iy),items.Count);
+                    foreach(var o in items.Take(slots)){iy+=P(2);PaintChip(g,o,key,new Rectangle(cx,iy,cw,chipH),chipFont,timeFont);iy+=chipH;}
+                    if(items.Count>slots){string more=slots>0?"+"+(items.Count-slots)+"개 더 보기":"일정 "+items.Count+"개";var mf=F(10,400,more);int mh=OverflowHeight()-P(m.MorePadT);var mr=new Rectangle(cx,iy,Math.Min(cw,Ui.Width(more,mf)+P(10)),mh+P(m.MorePadT));
                         Ui.Text(g,more,mf,new Rectangle(mr.X+P(5),mr.Y+P(m.MorePadT),mr.Width,mh),Hover(id+"-more")?Ui.C("#bf4722"):Ui.C("#8c7450"),TextFormatFlags.VerticalCenter);
                         var mhit=AddHit(id+"-more",mr,()=>{JumpTo(newKey);OpenDayList(newKey);},"이 날짜의 일정 모두 보기");if(mhit!=null)mhit.DropDate=key;}
                     Pop(g);
@@ -554,10 +557,10 @@ namespace PetCalendarDesktop {
         sealed class CellCache{public string Sig;public DibSurface Dib;public List<Hit> Hits;}
         readonly Dictionary<int,CellCache> cells=new Dictionary<int,CellCache>();
         string Mine(string a,string b){return a!=null&&!modal&&a.StartsWith(b,StringComparison.Ordinal)?a:"";}
-        void CachedCell(Graphics g,int slot,Rectangle cell,string key,List<Occurrence> items,string today,int perDay,Action<Graphics> paint){
+        void CachedCell(Graphics g,int slot,Rectangle cell,string key,List<Occurrence> items,string today,Action<Graphics> paint){
             if(drag!=null||frames.Count>0||ty!=-pageScroll.Offset){paint(g);return;}
             var sb=new System.Text.StringBuilder();
-            sb.Append(key).Append('|').Append(cell).Append('|').Append(key.StartsWith(month,StringComparison.Ordinal)).Append('|').Append(key==selected).Append('|').Append(key==today).Append('|').Append(perDay).Append('|').Append(dropDate==key||InRange(key)).Append('|').Append(s).Append('|').Append(DesktopTheme.TextScale).Append(DesktopTheme.FontKey).Append(DesktopTheme.BoldText).Append('|');
+            sb.Append(key).Append('|').Append(cell).Append('|').Append(key.StartsWith(month,StringComparison.Ordinal)).Append('|').Append(key==selected).Append('|').Append(key==today).Append('|').Append(dropDate==key||InRange(key)).Append('|').Append(s).Append('|').Append(DesktopTheme.TextScale).Append(DesktopTheme.FontKey).Append(DesktopTheme.BoldText).Append('|');
             string cellId="cell-"+key,chipId="chip-"+key+"-";
             sb.Append(Mine(hoverId,cellId)).Append(Mine(hoverId,chipId)).Append('|').Append(Mine(pressId,cellId)).Append(Mine(pressId,chipId)).Append('|');
             if(Focused&&ShowFocusCues)sb.Append(Mine(focusId,cellId)).Append(Mine(focusId,chipId));sb.Append('|');
@@ -586,7 +589,6 @@ namespace PetCalendarDesktop {
             int x=r.X+P(3)+P(4);var box=new RectangleF(x,r.Y+(r.Height-12*s)/2,12*s,12*s);
             Ui.CheckBox(g,box,done,Hover(id+"-check"),true,4*s,s,bg);
             string occurrence=o.startDate,eventId=e.id;
-            var chk=AddHit(id+"-check",Rectangle.Round(new RectangleF(box.X-2*s,box.Y-2*s,box.Width+4*s,box.Height+4*s)),()=>ToggleEvent(eventId,occurrence),e.repeat=="none"?"일정 완료":"이 회차만 완료",Page(r));
             x+=P(16);Color ink=done?Ui.C("#7b7060"):DesktopTheme.Ink;int right=r.Right-P(4);
             bool repeat=e.repeat!="none",pinned=IsDdayOccurrence(o);
             if(repeat){right-=P(12);Ui.Icon(g,"repeat",new RectangleF(right,r.Y+(r.Height-12*s)/2,12*s,12*s),Ui.Fade(ink,bg,.6f));right-=P(4);}
@@ -594,9 +596,13 @@ namespace PetCalendarDesktop {
             if(e.startTime!=""&&o.startDate==key){var tf=done?F(10,400,null,null,FontStyle.Strikeout):timeFont;int tw=Ui.Width(e.startTime,tf);Ui.Text(g,e.startTime,tf,new Rectangle(x,r.Y,tw+2,r.Height),done?Ui.C("#7b7060"):Ui.C("#766951"),TextFormatFlags.VerticalCenter);x+=tw+P(4);}
             string title=(String.CompareOrdinal(o.startDate,key)<0?"↳ ":"")+e.title;var titleFont=done?F(m.ChipFont,600,title,null,FontStyle.Strikeout):F(m.ChipFont,600,title);
             Ui.Text(g,title,titleFont,new Rectangle(x,r.Y,Math.Max(1,right-x),r.Height),ink,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
-            var hit=AddHit(id,r,()=>OpenEvent(eventId,occurrence,false),e.title+(e.startTime!=""?" · "+e.startTime:""));
+            int editLeft=(int)Math.Ceiling(box.Right+2*s);
+            var edit=Rectangle.FromLTRB(editLeft,r.Top,r.Right,r.Bottom);
+            var hit=AddHit(id,edit,()=>OpenEvent(eventId,occurrence,false),e.title+(e.startTime!=""?" · "+e.startTime:""),Page(r));
             if(hit!=null){hit.Cursor=Cursors.Hand;hit.DropDate=key;string dragKey=key;hit.Drag=()=>new DragInfo{EventId=eventId,Start=occurrence,Day=dragKey,Title=e.title,Category=e.category};}
-            if(chk!=null){chk.DropDate=key;}
+            var check=AddHit(id+"-check",Rectangle.FromLTRB(r.Left,r.Top,editLeft,r.Bottom),()=>ToggleEvent(eventId,occurrence),e.repeat=="none"?"일정 완료":"이 회차만 완료",Page(r));
+            if(check!=null)check.DropDate=key;
+            FocusRing(g,id+"-check",box,3*s);
             FocusRing(g,id,r,3*s);
         }
         void PaintSearchResults(Graphics g){
@@ -710,8 +716,6 @@ namespace PetCalendarDesktop {
             Ui.Text(g,b,bf,new Rectangle(br.X,br.Y+P(10),br.Width,bh-P(10)),Ui.C("#b96936"),TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);AddHit("empty-add",br,()=>OpenEvent(null,selected,false));
         }
         void PaintTaskPanel(Graphics g){
-            double pulseAt=(DateTime.UtcNow-highlight).TotalSeconds;
-            if(pulseAt<2){float a=(float)Math.Sin(Math.PI*(pulseAt%1));var ring=new RectangleF(taskPanel.X-4*s*a,taskPanel.Y-4*s*a,taskPanel.Width+8*s*a,taskPanel.Height+8*s*a);Ui.Fill(g,ring,(16+4*a)*s,Ui.C("#c5e5b6"));}
             Panel(g,taskPanel);int done=state.tasks.Count(t=>t.done);Rectangle head;
             if(dropDate==TaskDrop){var o=new RectangleF(taskPanel.X+4*s,taskPanel.Y+4*s,taskPanel.Width-8*s,taskPanel.Height-8*s);using(var b=new SolidBrush(Ui.C("#f3f8ee")))using(var p=Ui.Round(o,13*s))g.FillPath(b,p);using(var pen=new Pen(Ui.C("#92b576"),2*s){DashStyle=DashStyle.Dash})using(var p=Ui.Round(o,13*s))g.DrawPath(pen,p);}
             SectionHeader(g,taskPanel,null,"할 일",done+"/"+state.tasks.Length,out head);
@@ -776,7 +780,12 @@ namespace PetCalendarDesktop {
             var r=footer;int y=r.Y+P(m.FootT);int h=r.Bottom-y;var f=F(9,400,saveStatus);int x=r.X+P(1);
             using(var b=new SolidBrush(saveFailed?Ui.C("#c05b46"):Ui.C("#72a464")))g.FillEllipse(b,x,y+(h-5*s)/2,5*s,5*s);
             Ui.Text(g,saveStatus,f,new Rectangle(x+P(11),y,r.Width/2,h),saveFailed?Ui.C("#c05b46"):Ui.C("#a18d6c"),TextFormatFlags.VerticalCenter);
-            var hf=F(10);string help="사용법 · 단축키 ";int hw=Ui.Width(help,hf),aw=Ui.Width("↗",hf);var hr=new Rectangle(r.Right-P(1)-hw-aw,y,hw+aw,h);bool hover=Hover("help");
+            string version="v"+DesktopHost.AppVersion;var vf=F(9,400,version,"mono");
+            int versionW=Ui.Width(version,vf)+P(3);
+            var versionRect=new Rectangle(r.Right-versionW,y,versionW,h);
+            Ui.Text(g,version,vf,versionRect,Ui.C("#7e6c4d"),TextFormatFlags.Right|TextFormatFlags.VerticalCenter);
+            var hf=F(10);string help="사용법 · 단축키 ";int hw=Ui.Width(help,hf),aw=Ui.Width("↗",hf);
+            var hr=new Rectangle(versionRect.Left-P(16)-hw-aw,y,hw+aw,h);bool hover=Hover("help");
             Ui.Text(g,help,hf,new Rectangle(hr.X,y,hw+2,h),hover?Ui.C("#bf4722"):Ui.C("#7e6c4d"),TextFormatFlags.VerticalCenter);Ui.Text(g,"↗",hf,new Rectangle(hr.X+hw,y,aw+2,h),hover?Ui.C("#bf4722"):Ui.C("#c48140"),TextFormatFlags.VerticalCenter);
             AddHit("help",hr,ShowHelp);
         }
@@ -810,7 +819,7 @@ namespace PetCalendarDesktop {
             base.OnMouseDown(e);if(e.Button!=MouseButtons.Left||m==null)return;
             foreach(var sm in new[]{dayScroll,taskScroll,searchScroll,weekScroll,pageScroll}){if(!sm.Visible||(sm==pageScroll&&m.Fit))continue;if(sm.Track(s).Contains(e.Location)){var thumb=sm.Thumb(s);if(thumb.Contains(e.Location)){sm.Dragging=true;sm.DragStart=e.Y;sm.DragOffset=sm.Offset;Capture=true;}else{sm.Offset+=e.Y<thumb.Top?-sm.Viewport:sm.Viewport;sm.Clamp();ScrolledBy(sm);}return;}}
             var hit=HitAt(e.Location);
-            if(hit==null){var page=new Point(e.X,e.Y+pageScroll.Offset);bool inBlock=new[]{summary,banner,calendarPanel,dayPanel,taskPanel,notifCard}.Any(r=>r.Contains(page))||(footer.Contains(page)&&false);
+            if(hit==null){var page=new Point(e.X,e.Y+pageScroll.Offset);bool inBlock=new[]{banner,calendarPanel,dayPanel,taskPanel,notifCard}.Any(r=>r.Contains(page))||(footer.Contains(page)&&false);
                 if(!modal&&(masthead.Contains(page)||!inBlock)){if(e.Clicks>=2){if(WindowAction!=null)WindowAction("maximize");return;}ReleaseCapture();SendMessage(FindForm().Handle,0x00a1,new IntPtr(2),IntPtr.Zero);return;}
                 Focus();return;}
             if(!(hit.Id=="settings"||hit.Id.StartsWith("win-")))Focus();
@@ -892,7 +901,7 @@ namespace PetCalendarDesktop {
                     list.Add(new DayCellAccessible(this,d,key,WeekColumn(weekdaysRect,d),DayCellName(key,index[key].Count,holiday,today)));
                 }
             }else if(m!=null&&rows>0){
-                var range=RangeForMonth();var index=MonthIndex();string today=Rules.Key(DateTime.Today);var heights=RowHeights();int y=gridRect.Y;
+                var range=RangeForMonth();var index=MonthIndex();string today=Rules.Key(DateTime.Today);var heights=RowHeights(range.Key,index);int y=gridRect.Y;
                 for(int r=0;r<rows;r++){
                     for(int c=0;c<7;c++){
                         int x0=gridRect.X+gridRect.Width*c/7,x1=gridRect.X+gridRect.Width*(c+1)/7;string key=Rules.AddDays(range.Key,r*7+c);

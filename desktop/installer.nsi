@@ -1,7 +1,7 @@
 ﻿Unicode true
 !include MUI2.nsh
 !include FileFunc.nsh
-!define VERSION "4.0.31"
+!define VERSION "4.1.0"
 !ifndef APP_DIRECTORY
   !define APP_DIRECTORY "..\dist\app"
 !endif
@@ -28,13 +28,14 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 BrandingText "펫 캘린더"
 Icon "..\calendar.ico"
-VIProductVersion "4.0.31.0"
+VIProductVersion "4.1.0.0"
 VIAddVersionKey /LANG=1042 "ProductName" "펫 캘린더"
 VIAddVersionKey /LANG=1042 "FileDescription" "펫 캘린더 설치"
-VIAddVersionKey /LANG=1042 "FileVersion" "4.0.31.0"
+VIAddVersionKey /LANG=1042 "FileVersion" "4.1.0.0"
 VIAddVersionKey /LANG=1042 "LegalCopyright" "PetCalendar"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\PetCalendar.exe"
+!define MUI_FINISHPAGE_RUN_FUNCTION LaunchCalendar
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -68,6 +69,9 @@ Var AutoStart
   RMDir "${Directory}\webview2"
   RMDir "${Directory}"
 !macroend
+Function LaunchCalendar
+  Exec '"$INSTDIR\PetCalendar.exe" --data-dir "$DataDir"'
+FunctionEnd
 Function .onInit
   SetShellVarContext current
   StrCpy $AutoStart 1

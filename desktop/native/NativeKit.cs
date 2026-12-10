@@ -248,6 +248,8 @@ public static class Ui {
             {"trash","M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"},
             {"checkmark","m3.7 8 2.8 2.8 5.8-5.6"},
             {"chevron","m6 9 6 6 6-6"},
+            {"sleep","M3 12h8l-8 8h8M11 8h6l-6 6h6M17 3h5l-5 5h5"},
+            {"note","M5 3h14v12l-6 6H5ZM13 21v-6h6M8 7h8m-8 4h6"},
             {"clock","M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"}
         };
         static readonly Dictionary<string,GraphicsPath> parsed=new Dictionary<string,GraphicsPath>();

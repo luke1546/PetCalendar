@@ -41,12 +41,20 @@ namespace PetCalendarDesktop {
         internal bool CanNotify {get{return enabled&&active.Count>0;}}
         internal CalendarPets(string dataDir,Func<CalendarState> snapshot,Action<Exception> error,bool fresh=false) {
             path=Path.Combine(dataDir,"pets.json");log=error;
-            try {preferences=File.Exists(path)?Codec.Read<PetPreferences>(File.ReadAllText(path)):new PetPreferences{enabled=fresh};}
-            catch(Exception e) {log(e);preferences=new PetPreferences();}
-            if(preferences==null)preferences=new PetPreferences();
+            preferences=new PetPreferences{enabled=fresh};
+            bool loadedFromDisk=false;
+            if(File.Exists(path)){
+                try {
+                    string json=File.ReadAllText(path);
+                    var loaded=Codec.Read<PetPreferences>(json);
+                    if(loaded==null)throw new InvalidDataException("펫 설정을 읽지 못했습니다.");
+                    if(!Codec.Object(json).ContainsKey("enabled")&&loaded.pets!=null&&loaded.pets.Length>0)loaded.enabled=true;
+                    preferences=loaded;loadedFromDisk=true;
+                }catch(Exception e){log(e);DataRecovery.Preserve(path,"펫 설정");}
+            }
             if(preferences.summaryIntervalMinutes<1||preferences.summaryIntervalMinutes>1440)preferences.summaryIntervalMinutes=3;
             // v3.4: the yarn-ball toy is off by default; existing installs are switched off once.
-            if(!preferences.toyDefaultOff){preferences.toyEnabled=false;preferences.toyDefaultOff=true;if(File.Exists(path))try{Save();}catch(Exception e){log(e);}}
+            if(!preferences.toyDefaultOff){preferences.toyEnabled=false;preferences.toyDefaultOff=true;if(loadedFromDisk)try{Save();}catch(Exception e){log(e);}}
             if(fresh&&!File.Exists(path))Save();
             speech=new PetSpeech(()=>active.ToArray(),snapshot,()=>testUtc??DateTime.UtcNow,a=>{if(OpenAlarm!=null)OpenAlarm(a);},id=>{if(Acknowledge!=null)Acknowledge(id);},(id,date)=>{if(OpenSchedule!=null)OpenSchedule(id,date);},log,(id,minutes)=>{if(Snooze!=null)Snooze(id,minutes);});
             // One-off notices (morning briefing, deadline eve, weekly review) are remembered here so
@@ -137,7 +145,7 @@ namespace PetCalendarDesktop {
         void SpawnInternal(Species kind,Palette selected,string name="",int personality=0,bool dropFromCenter=false,PetRecord saved=null) {
             PaletteBag bag;if(!colors.TryGetValue(kind.Id,out bag)){bag=new PaletteBag(kind);colors.Add(kind.Id,bag);}
             double position=.1+random.NextDouble()*.8;
-            var pet=new PetHost(kind,selected??bag.Next(),false,position){SpawnFromCenter=dropFromCenter};
+            var pet=new PetHost(kind,selected??bag.Next(),false,position){SpawnFromCenter=dropFromCenter,RestRequested=()=>FocusMode.Active};
             if(saved!=null){pet.Affinity=Math.Max(0,saved.affinity);DateTime fed;if(DateTime.TryParse(saved.fedAt,null,System.Globalization.DateTimeStyles.RoundtripKind,out fed))pet.FedAtUtc=fed.ToUniversalTime();}
             pet.SnackRequested=()=>NativeAction(()=>Feed(pet));
             pet.SnackLabel=()=>"간식 주기 ("+preferences.snacks+"개)";
@@ -147,9 +155,10 @@ namespace PetCalendarDesktop {
             pet.PersonalityRequested=value=>NativeAction(()=>SetPersonality(pet.Handle.ToInt64(),value));
             pet.AddSpeciesRequested=choice=>NativeAction(()=>Add(choice==null?"random":choice.Id));
             pet.CloseAllRequested=()=>NativeAction(ConfirmSendUnnamed);
-            pet.FormClosed+=delegate {
+            pet.FormClosed+=(sender,e)=>{
                 active.Remove(pet);pet.Dispose();
-                if(!stopping) {
+                // Windows may close the pet windows before the calendar during sign-out.
+                if(!stopping&&e.CloseReason==CloseReason.UserClosing) {
                     if(active.Count==0){enabled=false;preferences.enabled=false;speech.Stop();CloseArchive();}
                     preferences.pets=Records();try{Save();}catch(Exception error){log(error);}Notify();
                 }
@@ -299,7 +308,6 @@ namespace PetCalendarDesktop {
         void CloseArchive() {if(archive!=null){archive.Dispose();archive=null;}if(archiveStream!=null){archiveStream.Dispose();archiveStream=null;}Sprites.DisposeSources();}
         internal void Stop() {
             if(disposed)return;
-            if(enabled){preferences.enabled=true;preferences.pets=Records();try{Save();}catch(Exception error){log(error);}}
             life.Stop();speech.Stop();CloseActive();CloseArchive();enabled=false;
         }
         public void Dispose() {

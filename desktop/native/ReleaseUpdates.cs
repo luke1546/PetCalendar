@@ -11,6 +11,14 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 namespace PetCalendarDesktop {
+    internal enum UpdateStage { Downloading, Verifying, Installing }
+
+    internal sealed class UpdateProgress {
+        internal readonly UpdateStage Stage;
+        internal readonly int? Percent;
+        internal UpdateProgress(UpdateStage stage,int? percent=null){Stage=stage;Percent=percent;}
+    }
+
     internal static class ReleaseUpdates {
         const string ReleasePage="https://github.com/luke1546/PetCalendar/releases/latest";
         static readonly HttpClient ReleaseClient=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(10)};
@@ -64,7 +72,7 @@ namespace PetCalendarDesktop {
         static bool SameFolder(string registered,string actual){
             return !String.IsNullOrEmpty(registered)&&String.Equals(Path.GetFullPath(registered).TrimEnd('\\'),Path.GetFullPath(actual).TrimEnd('\\'),StringComparison.OrdinalIgnoreCase);
         }
-        internal static async Task StartInstaller(Version version){
+        internal static async Task StartInstaller(Version version,IProgress<UpdateProgress> progress){
             if(version<=DesktopHost.AppVersion||version.Revision>=0||version.Build<0)throw new InvalidDataException("업데이트 버전을 확인하지 못했습니다.");
             string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"PetCalendar","updates");
             Directory.CreateDirectory(folder);
@@ -83,12 +91,15 @@ namespace PetCalendarDesktop {
                     await DownloadAsset(new Uri(release,"SHA256SUMS.txt"),manifest,16*1024,timeout.Token).ConfigureAwait(false);
                     string expected=ReadInstallerHash(Encoding.ASCII.GetString(manifest.ToArray()),asset);
                     using(var file=new FileStream(installer,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.Read,81920,true)){
-                        await DownloadAsset(new Uri(release,asset),file,256L*1024*1024,timeout.Token).ConfigureAwait(false);
+                        await DownloadAsset(new Uri(release,asset),file,256L*1024*1024,timeout.Token,
+                            percent=>progress.Report(new UpdateProgress(UpdateStage.Downloading,percent))).ConfigureAwait(false);
+                        progress.Report(new UpdateProgress(UpdateStage.Verifying));
                         await file.FlushAsync(timeout.Token).ConfigureAwait(false);
                         file.Position=0;VerifyInstallerHash(file,expected);
                     }
                 }
                 if(FileVersionInfo.GetVersionInfo(installer).FileVersion!=version+".0")throw new InvalidDataException("설치 파일의 버전이 일치하지 않습니다.");
+                progress.Report(new UpdateProgress(UpdateStage.Installing));
                 using(var process=Process.Start(new ProcessStartInfo(installer,"/S /UPDATE=1"){UseShellExecute=false,WorkingDirectory=folder})){
                     if(process==null)throw new IOException("업데이트 설치 파일을 실행하지 못했습니다.");
                     await Task.Run(()=>process.WaitForExit()).ConfigureAwait(false);
@@ -112,7 +123,7 @@ namespace PetCalendarDesktop {
                 if(!String.Equals(expected,actual,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("설치 파일의 체크섬이 일치하지 않습니다.");
             }
         }
-        static async Task DownloadAsset(Uri address,Stream target,long limit,CancellationToken token){
+        static async Task DownloadAsset(Uri address,Stream target,long limit,CancellationToken token,Action<int?> report=null){
             for(int redirects=0;redirects<5;redirects++){
                 if(address.Scheme!=Uri.UriSchemeHttps||!address.IsDefaultPort||
                     (address.Host!="github.com"&&address.Host!="release-assets.githubusercontent.com"))
@@ -126,16 +137,27 @@ namespace PetCalendarDesktop {
                     response.EnsureSuccessStatusCode();
                     if(response.Content.Headers.ContentLength>limit)throw new InvalidDataException("릴리스 파일 크기가 너무 큽니다.");
                     using(var input=await response.Content.ReadAsStreamAsync().ConfigureAwait(false)){
-                        var buffer=new byte[81920];int count;
-                        while((count=await input.ReadAsync(buffer,0,buffer.Length,token).ConfigureAwait(false))!=0){
-                            if(target.Position+count>limit)throw new InvalidDataException("릴리스 파일 크기가 너무 큽니다.");
-                            await target.WriteAsync(buffer,0,count,token).ConfigureAwait(false);
-                        }
+                        await CopyAsset(input,target,limit,response.Content.Headers.ContentLength,token,report).ConfigureAwait(false);
                     }
                     return;
                 }
             }
             throw new InvalidDataException("릴리스 다운로드 주소가 너무 많이 변경되었습니다.");
+        }
+        internal static async Task CopyAsset(Stream input,Stream target,long limit,long? length,CancellationToken token,Action<int?> report){
+            int? last=length>0?(int?)0:null;
+            if(report!=null)report(last);
+            var buffer=new byte[81920];int count;
+            long bytes=0;
+            while((count=await input.ReadAsync(buffer,0,buffer.Length,token).ConfigureAwait(false))!=0){
+                bytes+=count;
+                if(bytes>limit)throw new InvalidDataException("릴리스 파일 크기가 너무 큽니다.");
+                await target.WriteAsync(buffer,0,count,token).ConfigureAwait(false);
+                if(report!=null&&length>0){
+                    int percent=(int)Math.Min(100,bytes*100/length.Value);
+                    if(percent!=last){last=percent;report(percent);}
+                }
+            }
         }
         internal static bool OpenDownloadPage(IWin32Window owner){
             try{Process.Start(new ProcessStartInfo(ReleasePage){UseShellExecute=true});return true;}

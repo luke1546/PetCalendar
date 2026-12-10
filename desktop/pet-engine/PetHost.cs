@@ -194,7 +194,8 @@ namespace DesktopPet {
                 samples.Add(new Sample{Point=cursor,Time=now});samples.RemoveAll(s=>now-s.Time>.12);
                 ResizeCat();
             }
-            if(ShouldRest&&!Cat.Held){
+            bool shouldRest=ShouldRest;
+            if(shouldRest&&!Cat.Held&&Cat.Support!=null&&Cat.State!=Pose.Land){
                 RestAtCurrentPosition(dt);
                 accumulator=0;DrawCat(false);return;
             }
@@ -204,7 +205,7 @@ namespace DesktopPet {
             }
             accumulator+=dt;
             // Step by the real frame time (in <=1/120 s slices) so motion is even at 60, 120 or 144 Hz.
-            while(accumulator>1e-6) {double step=Math.Min(accumulator,1.0/120);Cat.Step(step,!press&&!speechHold);accumulator-=step;}
+            while(accumulator>1e-6) {double step=Math.Min(accumulator,1.0/120);Cat.Step(step,!shouldRest&&!press&&!speechHold);accumulator-=step;}
             DrawCat(false);
         }
         // Small name floating above a named pet. Speech bubbles sit above it (SpeechTop).
@@ -277,7 +278,7 @@ namespace DesktopPet {
         void ReleaseDrag(double vx,double vy){
             bool shouldRest=ShouldRest;
             Cat.Release(shouldRest?0:vx,shouldRest?0:vy);
-            if(shouldRest){resting=false;RestAtCurrentPosition(0);}
+            if(shouldRest)resting=false;
         }
         void CancelDrag() {if(dragging)ReleaseDrag(0,0);press=dragging=false;Capture=false;samples.Clear();}
         protected override void WndProc(ref Message m) {

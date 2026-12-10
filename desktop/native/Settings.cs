@@ -21,6 +21,10 @@ namespace PetCalendarDesktop {
     }
     public sealed class SettingsDialog : DialogForm {
         readonly Btn checkUpdates=Css.Button("업데이트 확인");
+        readonly TextItem updateStatus=new TextItem("",11,400,Ui.C("#79694f"));
+        readonly ProgressBar updateProgress=new ProgressBar{MarqueeAnimationSpeed=35,AccessibleName="업데이트 진행률"};
+        readonly ControlItem updateProgressItem;
+        bool checkingUpdates;
         readonly DesktopHost host;readonly GroupItem petGroup,keyGroup,notifyGroup,dataGroup,screenGroup;
         readonly ThemeCheckBox petsEnabled=Css.Check("데스크톱 펫 사용"),summaryEnabled=Css.Check("오늘 일정 정기 안내",12,true),chatterEnabled=Css.Check("일상 대화 사용",12,true);
         readonly SelectField species=Css.Select("cat","고양이","dog","포메라니안","redPanda","레서판다","capybara","카피바라","squirrel","다람쥐","alpaca","알파카","elephant","코끼리","random","랜덤");
@@ -44,9 +48,12 @@ namespace PetCalendarDesktop {
             host=owner;
             foreach(var b in new[]{addPet,savePetSpeech,previewPetSpeech}){b.MinH=40;}
             foreach(int k in Keys)hotkeyKey.Add(k.ToString(),k==9?"Tab":k==32?"Space":k==192?"` (백틱 · ~)":k>=112?"F"+(k-111):((char)k).ToString());
-            var versionRow=new RowItem(12,Css.Hint("현재 버전 v"+DesktopHost.AppVersion.ToString()),new ControlItem(checkUpdates,false)){Columns=new[]{-1f,0f},AlignEnd=true,Bottom=8};
+            updateProgressItem=new ControlItem(updateProgress){Top=4,FixedHeight=8,Visible=false};
+            var versionStatus=new BoxItem().Add(updateStatus,updateProgressItem);
+            var versionRow=new RowItem(12,versionStatus,new ControlItem(checkUpdates,false)){Columns=new[]{-1f,0f},AlignEnd=true,Bottom=8};
             Body.Add(versionRow);
             checkUpdates.Click+=CheckUpdates;
+            RenderUpdateProgress();
             // 데스크톱 펫
             petGroup=new GroupItem("데스크톱 펫",true);var pets=Section();
             pets.Add(Css.H3("데스크톱 펫"),Css.P("작은 친구가 바탕화면과 창 위를 산책해요."),new CssCheck(petsEnabled,12));
@@ -124,8 +131,27 @@ namespace PetCalendarDesktop {
             RenderBackupStatus();
             Sync();RenderHotkey(View.state.settings.hotkey);RefreshHotkeyStatus();UpdateWidget(null);UpdatePets(null);
         }
+        internal void RenderUpdateProgress(){
+            var progress=host==null?null:host.UpdateStatus;
+            bool visible=progress!=null;
+            bool relayout=updateProgressItem.Visible!=visible;
+            updateProgressItem.Visible=visible;
+            checkUpdates.Enabled=!checkingUpdates&&!visible;
+            if(!visible)updateStatus.Set("현재 버전 v"+DesktopHost.AppVersion);
+            else{
+                string status=progress.Stage==UpdateStage.Installing?"설치 중 · 완료 후 다시 열려요":
+                    progress.Stage==UpdateStage.Verifying?"파일 확인 중":
+                    progress.Percent.HasValue?"다운로드 중 · "+progress.Percent.Value+"%":"다운로드 중";
+                updateStatus.Set(status);
+                var style=progress.Percent.HasValue?ProgressBarStyle.Continuous:ProgressBarStyle.Marquee;
+                if(updateProgress.Style!=style)updateProgress.Style=style;
+                if(progress.Percent.HasValue)updateProgress.Value=progress.Percent.Value;
+            }
+            if(relayout)Body.Reflow();
+            else Body.Invalidate();
+        }
         async void CheckUpdates(object sender,EventArgs e){
-            checkUpdates.Enabled=false;
+            checkingUpdates=true;RenderUpdateProgress();
             try {
                 var latest=await ReleaseUpdates.Check();
                 if(IsDisposed)return;
@@ -145,7 +171,7 @@ namespace PetCalendarDesktop {
                     :"v"+latest+" 업데이트가 있어요. 다운로드 페이지를 열까요?";
                 var answer=MessageBox.Show(this,message,"업데이트 확인",MessageBoxButtons.YesNo,latest==null?MessageBoxIcon.Warning:MessageBoxIcon.Information);
                 if(answer==DialogResult.Yes)ReleaseUpdates.OpenDownloadPage(this);
-            }finally{if(!IsDisposed)checkUpdates.Enabled=true;}
+            }finally{checkingUpdates=false;if(!IsDisposed)RenderUpdateProgress();}
         }
         void ChooseBackupFolder(){
             using(var dialog=new FolderBrowserDialog{Description="정기 백업 파일을 저장할 폴더를 고르세요.",ShowNewFolderButton=true,SelectedPath=View.prefs.Value.backupFolder??""}){
@@ -174,7 +200,10 @@ namespace PetCalendarDesktop {
         }
         static BoxItem Section(){return new BoxItem{PadTop=6,PadBottom=16};}
         static BoxItem Sub(){return new BoxItem{RuleTop=true,Top=20,PadTop=18};}
-        public void Reveal(string section){if(section=="notifications"){notifyGroup.Open=true;Relayout();Body.Scroll.Offset=notifyGroup.Bounds.Y;Body.Scroll.Clamp();Body.Reflow();}}
+        public void Reveal(string section){
+            if(section=="updates"){Body.Scroll.Offset=0;Body.Reflow();}
+            else if(section=="notifications"){notifyGroup.Open=true;Relayout();Body.Scroll.Offset=notifyGroup.Bounds.Y;Body.Scroll.Clamp();Body.Reflow();}
+        }
         public override void StateChanged(){Sync();Relayout();}
         // renderNotifications() and the settings echoes from render().
         void Sync(){

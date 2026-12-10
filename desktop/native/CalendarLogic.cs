@@ -582,6 +582,7 @@ namespace PetCalendarDesktop {
         }
         void OnDialogsClosed(){if(pending){pending=false;var id=pendingId;var key=pendingKey;BeginInvoke(new Action(()=>OpenFromHost(id,key)));}Focus();}
         public void PetsChanged(){foreach(var d in DialogForm.Open.OfType<SettingsDialog>())d.UpdatePets(null);}
+        internal void UpdateProgressChanged(){foreach(var d in DialogForm.Open.OfType<SettingsDialog>())d.RenderUpdateProgress();}
         public void WidgetChanged(){foreach(var d in DialogForm.Open.OfType<SettingsDialog>())d.UpdateWidget(null);}
         public void Reminder(string title,string body){Toast(title,body,"",15000);}
         internal async Task<Dictionary<string,object>> Api(string method,string path,object body=null){

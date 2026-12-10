@@ -26,7 +26,7 @@ namespace PetCalendarDesktop {
 
         [STAThread] static int Main(string[] args){
             try{
-                Dday();UpcomingAddDate();UpcomingFollowsMidnight();OverdueRepeatToToday();Ics();IcsDuplicates();IcsRepeatDates();LeapDayIcs();DateTyping();TimeTyping();TaskShortcuts();TaskRowsReuse();ToolbarLayout();DayHeaderLayout();WeekYear();DayCellAccessibility();TaskCheckAccessibility();MonthChipClicks();PetShutdownAndFocusDrag();SilentPet();ReleaseVersionRedirect();ReleaseInstallerHash();Backups();BackupFolderChange();BackupQueuedAfterFolderChange();WidgetBackupBounds();WheelSteps();PopupWheels();KeyboardTimePicker();StickyNoteSaveRetry();StickyNoteBounds();Task.Run(()=>AlarmCatchUp()).Wait();Task.Run(()=>Saves()).Wait();
+                Dday();UpcomingAddDate();UpcomingFollowsMidnight();OverdueRepeatToToday();Ics();IcsDuplicates();IcsRepeatDates();LeapDayIcs();DateTyping();TimeTyping();TaskShortcuts();TaskRowsReuse();ToolbarLayout();DayHeaderLayout();WeekYear();DayCellAccessibility();TaskCheckAccessibility();MonthChipClicks();PetShutdownAndFocusDrag();SilentPet();ReleaseVersionRedirect();ReleaseInstallerHash();ReleaseDownloadProgress();Backups();BackupFolderChange();BackupQueuedAfterFolderChange();WidgetBackupBounds();WheelSteps();PopupWheels();KeyboardTimePicker();StickyNoteSaveRetry();StickyNoteBounds();Task.Run(()=>AlarmCatchUp()).Wait();Task.Run(()=>Saves()).Wait();
                 Console.WriteLine(count+" reliability checks passed");return 0;
             }catch(Exception error){Console.WriteLine("FAIL "+(error is AggregateException?error.InnerException.Message:error.Message));return 1;}
         }
@@ -428,15 +428,23 @@ namespace PetCalendarDesktop {
             Action<Exception> fail=error=>{throw new Exception("pet restore failed",error);};
             try{
                 using(var pets=new CalendarPets(dir,()=>state,fail,true)){
-                    pets.Restore();pets.Add("dog");
+                    pets.Restore();pets.Add("dog");Application.DoEvents();pets.Home();
                     var live=(List<DesktopPet.PetHost>)active.GetValue(pets);
                     Check(live.Count==2&&live[0].Kind.Id=="cat","a new profile spawns one default cat before the user adds a pet");
                     var pet=live[1];var cat=pet.Cat;
                     FocusMode.Start(TimeSpan.FromMinutes(25));
-                    cat.Grab();cat.X+=40;cat.Y-=30;double x=cat.X,y=cat.Y;
+                    double now=DesktopPet.World.Now;
+                    typeof(DesktopPet.PetHost).GetField("systemHidden",flags).SetValue(pet,false);
+                    typeof(DesktopPet.PetHost).GetField("nextWorld",flags).SetValue(pet,now+10);
+                    cat.Grab();cat.Y-=140;double x=cat.X,y=cat.Y;
                     typeof(DesktopPet.PetHost).GetMethod("ReleaseDrag",flags).Invoke(pet,new object[]{300.0,-160.0});
-                    for(int i=0;i<4;i++)pet.Pulse(DesktopPet.World.Now+.1*i);
-                    Check(cat.X==x&&cat.Y==y&&cat.Sleeping,"a pet dropped in focus mode stays asleep where it was released");
+                    Check(cat.Support==null&&!cat.Sleeping&&cat.State==DesktopPet.Pose.Fall,"a pet released in focus mode starts falling instead of sleeping in the air");
+                    pet.Pulse(now+.1);
+                    Check(cat.X==x&&cat.Y>y,"focus-mode release falls straight down without a fling");
+                    for(int i=2;i<=20;i++)pet.Pulse(now+.1*i);
+                    Check(cat.X==x&&cat.Support!=null&&cat.Sleeping,"the pet sleeps where it lands in focus mode");
+                    double landed=cat.Y;pet.Pulse(now+2.1);
+                    Check(cat.X==x&&cat.Y==landed,"the pet stays in place after landing in focus mode");
                     FocusMode.Stop();
                     foreach(var window in live.ToArray())
                         typeof(Form).GetMethod("OnFormClosed",flags).Invoke(window,new object[]{new FormClosedEventArgs(CloseReason.WindowsShutDown)});
@@ -516,6 +524,18 @@ namespace PetCalendarDesktop {
             invalid=false;
             try{ReleaseUpdates.ReadInstallerHash(manifest+sha+"  "+asset,asset);}catch(InvalidDataException){invalid=true;}
             Check(invalid,"the updater rejects an ambiguous checksum manifest");
+        }
+
+        static void ReleaseDownloadProgress(){
+            var bytes=new byte[163840];var progress=new List<int?>();
+            using(var input=new MemoryStream(bytes))
+            using(var output=new MemoryStream()){
+                ReleaseUpdates.CopyAsset(input,output,bytes.Length,bytes.Length,System.Threading.CancellationToken.None,progress.Add).GetAwaiter().GetResult();
+                Check(progress.SequenceEqual(new int?[]{0,50,100})&&output.Length==bytes.Length,"download progress is based on bytes written to the installer file");
+                input.Position=0;output.SetLength(0);progress.Clear();
+                ReleaseUpdates.CopyAsset(input,output,bytes.Length,null,System.Threading.CancellationToken.None,progress.Add).GetAwaiter().GetResult();
+                Check(progress.SequenceEqual(new int?[]{null})&&output.Length==bytes.Length,"an unknown download size is shown as indeterminate");
+            }
         }
 
         static void DateTyping(){

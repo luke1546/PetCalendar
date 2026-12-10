@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
@@ -78,6 +79,14 @@ namespace PetCalendarDesktop {
             dataGroup.Add(data);Body.Add(dataGroup);
             // 화면
             screenGroup=new GroupItem("화면",false);var screen=Section();screen.Add(Css.H3("글씨"),new FieldItem("글씨 크기",textScale){Top=17,Bottom=0},new FieldItem("글꼴",fontFamily,"캘린더 창, 위젯, 펫 말풍선, 스티커 메모에 쓰는 글꼴이에요."){Top=17,Bottom=0},new CssCheck(boldText,12,16),Css.Hint("모든 글씨를 굵게 표시해요. 작은 글씨가 잘 안 보일 때 켜 보세요."));screenGroup.Add(screen);Body.Add(screenGroup);
+            const string githubProfile="https://github.com/luke1546";
+            var github=Css.Button("github.com/luke1546",BtnKind.Plain,10);
+            github.Ink=Ui.C("#79694f");github.AccessibleName="개발자 GitHub 프로필 열기";
+            github.Click+=delegate{
+                try{Process.Start(new ProcessStartInfo(githubProfile){UseShellExecute=true});}
+                catch(System.ComponentModel.Win32Exception){View.Toast("GitHub를 열지 못했어요",githubProfile,"error");}
+            };
+            Body.Add(new InlineItem(0,github){Top=10});
             FixedHeightCss=700;
             // Behaviour
             petsEnabled.CheckedChanged+=delegate{if(!syncing)UpdatePets(petsEnabled.Checked?"enable":"disable");};

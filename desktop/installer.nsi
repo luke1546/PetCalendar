@@ -1,7 +1,7 @@
 ﻿Unicode true
 !include MUI2.nsh
 !include FileFunc.nsh
-!define VERSION "4.1.2"
+!define VERSION "4.1.3"
 !ifndef APP_DIRECTORY
   !define APP_DIRECTORY "..\dist\app"
 !endif
@@ -28,10 +28,10 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 BrandingText "펫 캘린더"
 Icon "..\calendar.ico"
-VIProductVersion "4.1.2.0"
+VIProductVersion "4.1.3.0"
 VIAddVersionKey /LANG=1042 "ProductName" "펫 캘린더"
 VIAddVersionKey /LANG=1042 "FileDescription" "펫 캘린더 설치"
-VIAddVersionKey /LANG=1042 "FileVersion" "4.1.2.0"
+VIAddVersionKey /LANG=1042 "FileVersion" "4.1.3.0"
 VIAddVersionKey /LANG=1042 "LegalCopyright" "PetCalendar"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\PetCalendar.exe"
@@ -39,12 +39,17 @@ VIAddVersionKey /LANG=1042 "LegalCopyright" "PetCalendar"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW ShowShortcutOptions
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE SaveShortcutOptions
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_LANGUAGE "Korean"
 Var DataDir
 Var Staged
 Var Previous
 Var AutoStart
+Var DesktopShortcut
+Var AutoStartCheck
+Var DesktopShortcutCheck
 !macro CleanPayload Directory
   Delete "${Directory}\PetCalendar.exe"
   Delete "${Directory}\PetCalendar.exe.config"
@@ -72,9 +77,41 @@ Var AutoStart
 Function LaunchCalendar
   Exec '"$INSTDIR\PetCalendar.exe" --data-dir "$DataDir"'
 FunctionEnd
+Function ShowShortcutOptions
+  IfRebootFlag done
+  ${NSD_CreateCheckbox} 120u 110u 195u 12u "시작프로그램에 등록하기"
+  Pop $AutoStartCheck
+  SetCtlColors $AutoStartCheck "${MUI_TEXTCOLOR}" "${MUI_BGCOLOR}"
+  ${NSD_Check} $AutoStartCheck
+  ${NSD_CreateCheckbox} 120u 130u 195u 12u "바탕화면에 바로가기 만들기"
+  Pop $DesktopShortcutCheck
+  SetCtlColors $DesktopShortcutCheck "${MUI_TEXTCOLOR}" "${MUI_BGCOLOR}"
+  ${NSD_Check} $DesktopShortcutCheck
+done:
+FunctionEnd
+Function SaveShortcutOptions
+  IfRebootFlag done
+  ${NSD_GetState} $AutoStartCheck $AutoStart
+  ${NSD_GetState} $DesktopShortcutCheck $DesktopShortcut
+  Call ApplyShortcuts
+done:
+FunctionEnd
+Function ApplyShortcuts
+  ${If} $DesktopShortcut == ${BST_CHECKED}
+    CreateShortcut "$DESKTOP\${LINK}.lnk" "$INSTDIR\PetCalendar.exe" '--data-dir "$DataDir"' "$INSTDIR\PetCalendar.exe" 0
+  ${Else}
+    Delete "$DESKTOP\${LINK}.lnk"
+  ${EndIf}
+  ${If} $AutoStart == ${BST_CHECKED}
+    CreateShortcut "$SMSTARTUP\${LINK}.lnk" "$INSTDIR\PetCalendar.exe" '--data-dir "$DataDir"' "$INSTDIR\PetCalendar.exe" 0
+  ${Else}
+    Delete "$SMSTARTUP\${LINK}.lnk"
+  ${EndIf}
+FunctionEnd
 Function .onInit
   SetShellVarContext current
-  StrCpy $AutoStart 1
+  StrCpy $AutoStart ${BST_CHECKED}
+  StrCpy $DesktopShortcut ${BST_CHECKED}
   ReadRegStr $R0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT}" "InstallLocation"
 !ifndef QA_BUILD
   StrCmp $R0 "" 0 known_install
@@ -88,7 +125,7 @@ known_install:
   IfFileExists "$SMSTARTUP\${LINK}.lnk" startup_done 0
   IfFileExists "$SMSTARTUP\${OLD_LINK}.lnk" startup_done startup_disabled
 startup_disabled:
-  StrCpy $AutoStart 0
+  StrCpy $AutoStart ${BST_UNCHECKED}
 startup_done:
   StrCpy $DataDir "$LOCALAPPDATA\PetCalendar\data"
   ReadRegStr $R1 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT}" "DataDir"
@@ -141,10 +178,10 @@ install_failed:
 install_ok:
   !insertmacro CleanPayload "$Staged"
   CreateDirectory "$SMPROGRAMS\${LINK}"
-  CreateShortcut "$DESKTOP\${LINK}.lnk" "$INSTDIR\PetCalendar.exe" '--data-dir "$DataDir"' "$INSTDIR\PetCalendar.exe" 0
   CreateShortcut "$SMPROGRAMS\${LINK}\${LINK}.lnk" "$INSTDIR\PetCalendar.exe" '--data-dir "$DataDir"' "$INSTDIR\PetCalendar.exe" 0
-  StrCmp $AutoStart 1 0 +2
-    CreateShortcut "$SMSTARTUP\${LINK}.lnk" "$INSTDIR\PetCalendar.exe" '--data-dir "$DataDir"' "$INSTDIR\PetCalendar.exe" 0
+  ${If} ${Silent}
+    Call ApplyShortcuts
+  ${EndIf}
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT}" "DisplayName" "펫 캘린더"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT}" "Publisher" "PetCalendar"

@@ -26,7 +26,7 @@ namespace PetCalendarDesktop {
 
         [STAThread] static int Main(string[] args){
             try{
-                Dday();UpcomingAddDate();UpcomingFollowsMidnight();OverdueRepeatToToday();Ics();IcsDuplicates();IcsRepeatDates();LeapDayIcs();DateTyping();TimeTyping();TaskShortcuts();TaskRowsReuse();ToolbarLayout();DayHeaderLayout();WeekYear();DayCellAccessibility();TaskCheckAccessibility();MonthChipClicks();PetShutdownAndFocusDrag();SilentPet();ReleaseVersionRedirect();Backups();BackupFolderChange();BackupQueuedAfterFolderChange();WidgetBackupBounds();WheelSteps();PopupWheels();KeyboardTimePicker();StickyNoteSaveRetry();StickyNoteBounds();Task.Run(()=>AlarmCatchUp()).Wait();Task.Run(()=>Saves()).Wait();
+                Dday();UpcomingAddDate();UpcomingFollowsMidnight();OverdueRepeatToToday();Ics();IcsDuplicates();IcsRepeatDates();LeapDayIcs();DateTyping();TimeTyping();TaskShortcuts();TaskRowsReuse();ToolbarLayout();DayHeaderLayout();WeekYear();DayCellAccessibility();TaskCheckAccessibility();MonthChipClicks();PetShutdownAndFocusDrag();SilentPet();ReleaseVersionRedirect();ReleaseInstallerHash();Backups();BackupFolderChange();BackupQueuedAfterFolderChange();WidgetBackupBounds();WheelSteps();PopupWheels();KeyboardTimePicker();StickyNoteSaveRetry();StickyNoteBounds();Task.Run(()=>AlarmCatchUp()).Wait();Task.Run(()=>Saves()).Wait();
                 Console.WriteLine(count+" reliability checks passed");return 0;
             }catch(Exception error){Console.WriteLine("FAIL "+(error is AggregateException?error.InnerException.Message:error.Message));return 1;}
         }
@@ -502,6 +502,20 @@ namespace PetCalendarDesktop {
                 bool accepted=true;try{ReleaseUpdates.ReadReleaseVersion(new Uri(url));}catch(InvalidDataException){accepted=false;}
                 Check(!accepted,"the update check rejects an unrelated redirect: "+url);
             }
+        }
+
+        static void ReleaseInstallerHash(){
+            const string asset="PetCalendar-Setup-4.1.3.exe";
+            const string sha="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+            var manifest=new string('0',64)+"  PetCalendar-Portable-4.1.3.exe\r\n"+sha+"  "+asset+"\r\n";
+            Check(ReleaseUpdates.ReadInstallerHash(manifest,asset)==sha,"the updater selects the checksum for the exact setup file");
+            using(var sample=new MemoryStream(new byte[]{97,98,99})){ReleaseUpdates.VerifyInstallerHash(sample,sha);}
+            bool invalid=false;
+            try{using(var sample=new MemoryStream(new byte[]{97,98,100})){ReleaseUpdates.VerifyInstallerHash(sample,sha);}}catch(InvalidDataException){invalid=true;}
+            Check(invalid,"a corrupt installer is rejected before it can run");
+            invalid=false;
+            try{ReleaseUpdates.ReadInstallerHash(manifest+sha+"  "+asset,asset);}catch(InvalidDataException){invalid=true;}
+            Check(invalid,"the updater rejects an ambiguous checksum manifest");
         }
 
         static void DateTyping(){

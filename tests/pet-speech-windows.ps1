@@ -7,7 +7,7 @@ $compile=@('/nologo','/target:exe','/platform:x64','/codepage:65001','/main:PetC
 $compile+=@('System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll','System.Web.Extensions.dll','System.IO.Compression.dll','System.Net.Http.dll') | ForEach-Object {'/reference:'+$_}
 foreach($file in @('BrandMigration.cs','Core.cs','Recovery.cs','Alarms.cs','Widget.cs','StickyNotes.cs','PetSchedule.cs','PetVoice.cs','PetBubble.cs','PetSpeech.cs','PetLife.cs','PetLines.cs','PetLinesData.cs')){$compile+=Join-Path $root ('desktop\'+$file)}
 # Widget shares the host API; use the complete host without its normal entry point.
-foreach($file in @('PerfProbe.cs','NativeKit.cs','NativeFields.cs','NativeFlow.cs','CalendarView.cs','CalendarLogic.cs','CalendarWeek.cs','IcsImport.cs','CalendarBench.cs','Dialogs.cs','Settings.cs')){$compile+=Join-Path $root ('desktop\native\'+$file)}
+foreach($file in @('PerfProbe.cs','NativeKit.cs','NativeFields.cs','NativeFlow.cs','CalendarView.cs','CalendarLogic.cs','CalendarWeek.cs','IcsImport.cs','CalendarBench.cs','Dialogs.cs','ReleaseUpdates.cs','Settings.cs')){$compile+=Join-Path $root ('desktop\native\'+$file)}
 $compile+=Join-Path $root 'desktop\Host.cs'
 $compile+=Join-Path $root 'desktop\CalendarPets.cs'
 foreach($file in @('Species.cs','Motion.cs','Native.cs','World.cs','SimulationLoop.cs','Palettes.cs','Sprites.cs','PetMenu.cs','PetHost.cs')){$compile+=Join-Path $engine $file}

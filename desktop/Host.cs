@@ -49,6 +49,7 @@ namespace PetCalendarDesktop {
         readonly SoundPlayer sound;
         readonly CalendarWidget widget;
         Version pendingUpdate;
+        bool installingUpdate;
         internal static readonly Version AppVersion=new Version(typeof(DesktopHost).Assembly.GetName().Version.ToString(3));
         readonly StickyNotes notes;
         readonly ToolStripMenuItem widgetMenu,petToggle,petAdd;
@@ -176,8 +177,29 @@ namespace PetCalendarDesktop {
         void ShowUpdateNotice(){
             if(pendingUpdate==null||!Visible||WindowState==FormWindowState.Minimized)return;
             var latest=pendingUpdate;pendingUpdate=null;
-            Toasts.Show("새 버전 v"+latest+"이 있어요","","info",15000,"다운로드",
-                ()=>Task.FromResult(ReleaseUpdates.OpenDownloadPage(this)),"다운로드 페이지를 열었어요");
+            if(CanInstallUpdate){
+                Toasts.Show("새 버전 v"+latest+"이 있어요","","info",15000,"지금 업데이트",
+                    ()=>InstallUpdate(latest),"업데이트를 시작했어요");
+            }else{
+                Toasts.Show("새 버전 v"+latest+"이 있어요","","info",15000,"다운로드",
+                    ()=>Task.FromResult(ReleaseUpdates.OpenDownloadPage(this)),"다운로드 페이지를 열었어요");
+            }
+        }
+        internal bool CanInstallUpdate {get{return !automation&&ReleaseUpdates.IsInstalled(root,store.DirectoryPath);}}
+        internal async Task<bool> InstallUpdate(Version latest){
+            if(installingUpdate||exiting||!CanInstallUpdate)return false;
+            installingUpdate=true;
+            try{
+                view.Toast("업데이트를 다운로드하는 중이에요","완료되면 펫 캘린더가 다시 열려요.","info",12000);
+                await ReleaseUpdates.StartInstaller(latest);
+                return true;
+            }catch(Exception error){
+                installingUpdate=false;Log(error);
+                if(IsDisposed||exiting)return false;
+                var answer=MessageBox.Show(this,"앱에서 업데이트를 시작하지 못했어요. 브라우저에서 설치 파일을 받을까요?","업데이트",MessageBoxButtons.YesNo,MessageBoxIcon.Warning);
+                if(answer==DialogResult.Yes)ReleaseUpdates.OpenDownloadPage(this);
+                return false;
+            }
         }
         public object HotkeyStatus(){return new{available=true,active=registered.enabled,error=hotkeyError,label=Rules.HotkeyLabel(store.Snapshot.settings.hotkey),pid=Process.GetCurrentProcess().Id,tray=tray.Visible,windowReady=ready};}
         // Whether a key combination can be registered right now (nothing else holds it).

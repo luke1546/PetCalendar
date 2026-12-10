@@ -50,7 +50,7 @@ namespace PetCalendarDesktop {
         }
     }
     sealed class Hit {
-        public string Id;public Rectangle Rect;public Action Click,DoubleClick;public string Tip;public bool Focusable=true;public Rectangle Repaint;
+        public string Id;public Rectangle Rect,Full;public Action Click,DoubleClick;public string Tip;public bool Focusable=true;public Rectangle Repaint;
         public Cursor Cursor;public Func<object> Drag;public string DropDate;public ScrollModel Scroll;
     }
     public sealed partial class CalendarView : Control {
@@ -77,10 +77,12 @@ namespace PetCalendarDesktop {
         // Layout rectangles in page coordinates.
         Rectangle shell,masthead,summary,banner,workspace,calendarPanel,sidebar,dayPanel,taskPanel,notifCard,footer,gridRect,searchRect,bottomRect,weekdaysRect,toolbarRect,filterRect,searchBoxRect,dayList,taskList,taskEntry,taskBottom,progressRect;
         int rows,pageHeight;
+        ToolbarPlan toolbar;Rectangle toolbarTitle,bottomHintBox,bottomCountBox;
         public event Action<string> WindowAction;
         internal Func<string,string,string,string,bool,System.Threading.Tasks.Task<ApiResponse>> ApiCall;
         [DllImport("user32.dll")] static extern bool ReleaseCapture();
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window,int message,IntPtr wParam,IntPtr lParam);
+        [DllImport("user32.dll")] static extern void NotifyWinEvent(uint winEvent,IntPtr window,int objectId,int childId);
         public CalendarView(DesktopHost owner,StateStore calendar,UiPrefs ui){
             host=owner;store=calendar;prefs=ui;weekView=ui.Value.weekView;state=store.Snapshot;selected=Rules.Key(DateTime.Today);month=selected.Substring(0,7);dayAtRender=selected;
             SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw|ControlStyles.Selectable,true);
@@ -125,6 +127,7 @@ namespace PetCalendarDesktop {
         bool paintAll=true;int paintedOffset=-1;List<KeyValuePair<string,List<Hit>>> sectionHits=new List<KeyValuePair<string,List<Hit>>>();
         void Relayout(){using(PerfProbe.T("layout"))RelayoutCore();}
         void RelayoutCore(){
+            dayCellItems=null;
             if(!IsHandleCreated||Width<=0||Height<=0)return;paintAll=true;
             s=DeviceDpi/96f;m=new Metrics(Width/s,Height/s);
             int x0=0,width=Width;if(!m.Fit){pageScroll.Bounds=ClientRectangle;}
@@ -142,7 +145,7 @@ namespace PetCalendarDesktop {
             var range=RangeForMonth();rows=range.Value/7;
             int sideW=m.Single?shell.Width:P(m.SideW),gap=P(m.WsGap);
             int calW=m.Single?shell.Width:shell.Width-sideW-gap;
-            int toolbarH=P(m.TbT)+(int)Math.Ceiling(Math.Max(38*s,Css(m.MonthH2)*1.33f*s))+P(m.TbB);
+            toolbar=PlanToolbar(calW-P(2));int toolbarH=ToolbarHeight(toolbar.TwoRows);
             int filterH=(int)Math.Ceiling(Math.Max(30*s,LH(11)+16*s))+P(m.FtB);
             int weekH=(int)Math.Ceiling(LH(11,700))+2*P(m.WkY)+P(2);
             int bottomH=(int)Math.Ceiling(LH(11))+2*P(m.BottomY)+P(1);
@@ -179,11 +182,12 @@ namespace PetCalendarDesktop {
             workspace=new Rectangle(shell.X,y,shell.Width,wsH);
             pageScroll.Content=m.Fit?Height:pageHeight;pageScroll.Viewport=Height;pageScroll.Bounds=ClientRectangle;pageScroll.Clamp();
             LayoutSidebar();
-            PlaceChildren();Invalidate();
+            PlaceChildren();Invalidate();NotifyDayCells();
         }
         void LayoutCalendarPanel(int toolbarH,int filterH,int weekH,int gridH,int searchH,int bottomH){
             var p=calendarPanel;int y=p.Y+P(1);
             toolbarRect=new Rectangle(p.X+P(1),y,p.Width-P(2),toolbarH);y+=toolbarH;
+            toolbarTitle=new Rectangle(toolbarRect.X+P(m.TbX),toolbarRect.Y+P(m.TbT)+ToolbarTitleRowH()/2-toolbar.TitleH/2,toolbar.TitleW,toolbar.TitleH);
             filterRect=new Rectangle(p.X+P(1),y,p.Width-P(2),filterH);y+=filterH;
             int searchH0=(int)Math.Ceiling(LH(11)+14*s+2*s);int sw=P(m.SearchW);
             searchBoxRect=new Rectangle(filterRect.Right-P(m.FtX)-sw,filterRect.Y+(filterH-P(m.FtB)-searchH0)/2,sw,searchH0);
@@ -192,6 +196,45 @@ namespace PetCalendarDesktop {
             searchRect=searchH>0?new Rectangle(p.X+P(1),y,p.Width-P(2),searchH):Rectangle.Empty;y+=searchH;
             bottomRect=new Rectangle(p.X+P(1),y,p.Width-P(2),bottomH);
             searchScroll.Bounds=searchRect;searchScroll.Viewport=searchRect.Height;
+        }
+        // The month title and the calendar buttons share the first row while both fit. When the title
+        // would drop below MinTitleCss beside them, the buttons move to a second row under the title.
+        sealed class ToolbarPlan{public string Label,English;public float TitleCss;public int TitleW,TitleH,Add,AddSide,AddTextW,KbdW,Today,View,Controls;public bool TwoRows,Compact;}
+        const float MinTitleCss=18;
+        int ToolbarTitleRowH(){return (int)Math.Ceiling(Math.Max(38*s,Css(m.MonthH2)*1.33f*s));}
+        int ToolbarHeight(bool twoRows){return P(m.TbT)+ToolbarTitleRowH()+(twoRows?P(8)+P(38):0)+P(m.TbB);}
+        // Layout and paint both read this plan, so the rectangles they use always agree.
+        ToolbarPlan PlanToolbar(int width){
+            var plan=new ToolbarPlan();var parts=month.Split('-');int year=int.Parse(parts[0]),mon=int.Parse(parts[1]);
+            string fullLabel=weekView?WeekLabel():year+"년 "+mon+"월",label=fullLabel;float css=m.MonthH2;
+            int x=P(m.TbX),right=width-P(m.TbX);
+            var addFont=F(13,700,"일정 추가");plan.AddTextW=(int)Math.Ceiling(Ui.Advance("일정 추가",addFont));plan.KbdW=m.AddKbd?KbdWidth("N",10):0;
+            // The label is centred in the button; the plus icon and the N badge sit on either side of it, with equal side padding.
+            int addIconSide=P(3)+P(20)+P(7);int addBadgeSide=m.AddKbd?P(7)+plan.KbdW:0;plan.AddSide=P(m.AddPadX)+Math.Max(addIconSide,addBadgeSide);
+            int fullAdd=plan.AddSide*2+plan.AddTextW,compactAdd=P(38);
+            plan.Today=Ui.Width("오늘",F(12,700,"오늘"))+P(27);plan.View=ViewSwitchWidth();
+            Func<int,int> controls=aw=>aw+P(2)+P(m.AddMargin)+P(6)+P(36)+P(6)+plan.Today+P(6)+P(36)+P(10)+plan.View;
+            // Room left for the title on the first row, beside the buttons.
+            Func<int,int> room=aw=>right-controls(aw)-P(12)-x;
+            Func<string,float,float> titleWidth=(text,size)=>Ui.SpacedWidth(text,F(size,700,text),-s);
+            int add=fullAdd;bool compact=false;float titleW=titleWidth(label,css);
+            if(titleW>room(add)){add=compactAdd;compact=true;}
+            if(weekView&&titleW>room(add)){string shortLabel=WeekLabelShort();float shortW=titleWidth(shortLabel,css);if(shortW<=room(add)){label=shortLabel;titleW=shortW;}}
+            while(titleW>room(add)&&css>MinTitleCss){css--;titleW=titleWidth(label,css);}
+            if(titleW>room(add)){
+                // Two rows: the title takes the full width and the buttons sit under it.
+                plan.TwoRows=true;add=controls(fullAdd)<=right-x?fullAdd:compactAdd;compact=add==compactAdd;
+                label=fullLabel;css=m.MonthH2;titleW=titleWidth(label,css);
+                while(titleW>right-x&&css>MinTitleCss){css--;titleW=titleWidth(label,css);}
+            }
+            plan.Label=label;plan.TitleCss=css;plan.TitleW=(int)Math.Ceiling(titleW);plan.TitleH=(int)Math.Ceiling(F(css,700,label).GetHeight());
+            plan.Add=add;plan.Compact=compact;plan.Controls=controls(add);
+            if(m.English&&!weekView){
+                var eng=new DateTime(year,mon,1).ToString("MMMM",CultureInfo.GetCultureInfo("en-US")).ToUpperInvariant();float engW=Ui.SpacedWidth(eng,F(10,400,null,"mono"),s);
+                // The English month follows the title only where it leaves room for the buttons on that row.
+                if(x+plan.TitleW+P(m.MonthGap)+engW+P(12)<=(plan.TwoRows?right:right-plan.Controls))plan.English=eng;
+            }
+            return plan;
         }
         int SummaryContent(){float left=LH(9,700)+6*s+LH(m.H3,700);float right=Css(m.Stat)*s;return (int)Math.Ceiling(Math.Max(left,right));}
         int NotificationHeight(int width){
@@ -238,9 +281,9 @@ namespace PetCalendarDesktop {
         void Pop(Graphics g){var f=frames.Pop();ty=f.Key;clip=f.Value;g.ResetTransform();g.TranslateTransform(-bx,-by);g.TranslateTransform(0,ty);g.SetClip(clip);}
         void Apply(Graphics g){g.ResetTransform();g.TranslateTransform(-bx,-by);g.SetClip(clip);g.TranslateTransform(0,ty);}
         Hit AddHit(string id,Rectangle r,Action click,string tip=null,Rectangle? repaint=null){
-            var c=r;c.Offset(0,ty);c.Intersect(clip);if(c.Width<=0||c.Height<=0)return null;
+            var c=r;c.Offset(0,ty);var full=c;c.Intersect(clip);if(c.Width<=0||c.Height<=0)return null;
             var rp=repaint??r;rp.Offset(0,ty);
-            var h=new Hit{Id=id,Rect=c,Click=click,Tip=tip,Repaint=rp};building.Add(h);return h;
+            var h=new Hit{Id=id,Rect=c,Full=full,Click=click,Tip=tip,Repaint=rp};building.Add(h);return h;
         }
         bool Hover(string id){return hoverId==id&&!modal;}
         bool Pressed(string id){return pressId==id&&hoverId==id;}
@@ -404,41 +447,27 @@ namespace PetCalendarDesktop {
         void Panel(Graphics g,Rectangle r){var box=new RectangleF(r.X,r.Y,r.Width,r.Height);var sh=box;sh.Offset(2*s,2*s);Ui.Fill(g,sh,16*s,Ui.C("#d8c9ae"));Ui.Box(g,box,16*s,DesktopTheme.Card,DesktopTheme.Frame,s);}
         void PaintCalendarPanel(Graphics g){
             var p=calendarPanel;Panel(g,p);
-            // Toolbar
-            var tb=toolbarRect;int x=tb.X+P(m.TbX);int cy=tb.Y+P(m.TbT)+(tb.Height-P(m.TbT)-P(m.TbB))/2;
-            var parts=month.Split('-');int year=int.Parse(parts[0]),mon=int.Parse(parts[1]);string label=weekView?WeekLabel():year+"년 "+mon+"월";
-            int right=tb.Right-P(m.TbX);
-            var addFont=F(13,700,"일정 추가");int addTw=(int)Math.Ceiling(Ui.Advance("일정 추가",addFont));int addKbdW=m.AddKbd?KbdWidth("N",10):0;
-            // The label is centred in the button; the plus icon and the N badge sit on either side of it, with equal side padding.
-            int addIconSide=P(3)+P(20)+P(7);int addBadgeSide=m.AddKbd?P(7)+addKbdW:0;int addSide=P(m.AddPadX)+Math.Max(addIconSide,addBadgeSide);
-            int addW=addSide*2+addTw;
-            var tf=F(12,700,"오늘");int todayW=Ui.Width("오늘",tf)+P(27);int vw=ViewSwitchWidth();
-            Func<int,int> controls=aw=>aw+P(2)+P(m.AddMargin)+P(6)+P(36)+P(6)+todayW+P(6)+P(36)+P(10)+vw;
-            // Narrow calendars (small windows, large text): the add button drops its label and the
-            // week title shortens, so the title never runs under the buttons.
-            var h2=F(m.MonthH2,700,label);float titleW=Ui.SpacedWidth(label,h2,-s);bool compactAdd=false;
-            if(x+titleW+P(12)>right-controls(addW)){compactAdd=true;addW=P(38);}
-            if(weekView&&x+titleW+P(12)>right-controls(addW)){label=WeekLabelShort();h2=F(m.MonthH2,700,label);titleW=Ui.SpacedWidth(label,h2,-s);}
-            int titleRoom=right-controls(addW)-P(12)-x;
-            if(titleW>titleRoom&&titleRoom>0){for(float css=m.MonthH2-1;css>=14&&titleW>titleRoom;css--){h2=F(css,700,label);titleW=Ui.SpacedWidth(label,h2,-s);}}
-            int h2h=(int)Math.Ceiling(h2.GetHeight());Ui.Spaced(g,label,h2,x,cy-h2h/2,h2h,DesktopTheme.Ink,-1f*s);
-            if(m.English&&!weekView){string eng=new DateTime(year,mon,1).ToString("MMMM",CultureInfo.GetCultureInfo("en-US")).ToUpperInvariant();var ef=F(10,400,null,"mono");
-                if(x+titleW+P(m.MonthGap)+Ui.SpacedWidth(eng,ef,s)+P(12)<=right-controls(addW)){float baseline=cy-h2h/2f+Ui.Ascent(h2);int eh=(int)Math.Ceiling(ef.GetHeight());Ui.Spaced(g,eng,ef,x+titleW+P(m.MonthGap),(int)(baseline-Ui.Ascent(ef)),eh,DesktopTheme.Muted,1f*s);}}
+            // Toolbar: the title is on the first row; the buttons share it or take a second row (see PlanToolbar).
+            var tb=toolbarRect;var t=toolbar;int x=tb.X+P(m.TbX),right=tb.Right-P(m.TbX);
+            int titleCy=tb.Y+P(m.TbT)+ToolbarTitleRowH()/2;int cy=t.TwoRows?tb.Y+P(m.TbT)+ToolbarTitleRowH()+P(8)+P(19):titleCy;
+            var h2=F(t.TitleCss,700,t.Label);int h2h=(int)Math.Ceiling(h2.GetHeight());Ui.Spaced(g,t.Label,h2,x,titleCy-h2h/2,h2h,DesktopTheme.Ink,-1f*s);
+            if(t.English!=null){float baseline=titleCy-h2h/2f+Ui.Ascent(h2);var ef=F(10,400,null,"mono");int eh=(int)Math.Ceiling(ef.GetHeight());Ui.Spaced(g,t.English,ef,x+t.TitleW+P(m.MonthGap),(int)(baseline-Ui.Ascent(ef)),eh,DesktopTheme.Muted,1f*s);}
             // Add event (primary)
+            var addFont=F(13,700,"일정 추가");int addW=t.Add;
             var add=new Rectangle(right-addW-P(2),cy-P(19),addW,P(38));
             ButtonBox(g,"add-event",add,true);var addBox=add;if(Hover("add-event")&&!Pressed("add-event"))addBox.Offset(-P(1),-P(1));if(Pressed("add-event"))addBox.Offset(P(2),P(2));
-            if(compactAdd)Ui.Icon(g,"plus",new RectangleF(addBox.X+(addBox.Width-20*s)/2,addBox.Y+(addBox.Height-20*s)/2,20*s,20*s),DesktopTheme.Ink);
+            if(t.Compact)Ui.Icon(g,"plus",new RectangleF(addBox.X+(addBox.Width-20*s)/2,addBox.Y+(addBox.Height-20*s)/2,20*s,20*s),DesktopTheme.Ink);
             else{
-                int addTextX=addBox.X+addSide;Ui.Icon(g,"plus",new RectangleF(addBox.X+P(m.AddPadX)-P(5),addBox.Y+(addBox.Height-20*s)/2,20*s,20*s),DesktopTheme.Ink);
+                int addTextX=addBox.X+t.AddSide;Ui.Icon(g,"plus",new RectangleF(addBox.X+P(m.AddPadX)-P(5),addBox.Y+(addBox.Height-20*s)/2,20*s,20*s),DesktopTheme.Ink);
                 // Typographic drawing so the glyphs fill exactly the advance width that the layout centres.
                 using(var labelBrush=new SolidBrush(DesktopTheme.Ink))g.DrawString("일정 추가",addFont,labelBrush,addTextX,addBox.Y+(addBox.Height-addFont.GetHeight())/2f,StringFormat.GenericTypographic);
-                if(m.AddKbd){int kw=addKbdW,kh=Math.Max(P(19),(int)Math.Ceiling(F(10,400,null,"mono").GetHeight()+4*s));Kbd(g,"N",new Rectangle(addBox.X+addW-P(m.AddPadX)-kw,addBox.Y+(addBox.Height-kh)/2,kw,kh),10,true);}
+                if(m.AddKbd){int kw=t.KbdW,kh=Math.Max(P(19),(int)Math.Ceiling(F(10,400,null,"mono").GetHeight()+4*s));Kbd(g,"N",new Rectangle(addBox.X+addW-P(m.AddPadX)-kw,addBox.Y+(addBox.Height-kh)/2,kw,kh),10,true);}
             }
-            AddHit("add-event",add,()=>OpenEvent(null,selected,false),compactAdd?"일정 추가 (N)":null);FocusRing(g,"add-event",add,9*s);
+            AddHit("add-event",add,()=>OpenEvent(null,selected,false),t.Compact?"일정 추가 (N)":null);FocusRing(g,"add-event",add,9*s);
             int bx=add.X-P(m.AddMargin)-P(6)-P(36);var next=new Rectangle(bx,cy-P(18),P(36),P(36));ButtonBox(g,"next-month",next,false);Ui.Icon(g,"right",new RectangleF(next.X+8*s,next.Y+8*s,20*s,20*s),DesktopTheme.Ink);AddHit("next-month",next,()=>PageMove(1),weekView?"다음 주":"다음 달");FocusRing(g,"next-month",next,9*s);
-            bx-=P(6)+todayW;var today=new Rectangle(bx,cy-P(18),todayW,P(36));ButtonBox(g,"go-today",today,false);var tbx=today;if(Pressed("go-today"))tbx.Offset(P(1),P(1));Ui.Text(g,"오늘",tf,tbx,DesktopTheme.Ink,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);AddHit("go-today",today,()=>JumpTo(Rules.Key(DateTime.Today)));FocusRing(g,"go-today",today,9*s);
+            var tf=F(12,700,"오늘");bx-=P(6)+t.Today;var today=new Rectangle(bx,cy-P(18),t.Today,P(36));ButtonBox(g,"go-today",today,false);var tbx=today;if(Pressed("go-today"))tbx.Offset(P(1),P(1));Ui.Text(g,"오늘",tf,tbx,DesktopTheme.Ink,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);AddHit("go-today",today,()=>JumpTo(Rules.Key(DateTime.Today)));FocusRing(g,"go-today",today,9*s);
             bx-=P(6)+P(36);var prev=new Rectangle(bx,cy-P(18),P(36),P(36));ButtonBox(g,"prev-month",prev,false);Ui.Icon(g,"left",new RectangleF(prev.X+8*s,prev.Y+8*s,20*s,20*s),DesktopTheme.Ink);AddHit("prev-month",prev,()=>PageMove(-1),weekView?"이전 주":"이전 달");FocusRing(g,"prev-month",prev,9*s);
-            bx-=P(10)+vw;PaintViewSwitch(g,new Rectangle(bx,cy-P(18),vw,P(36)));
+            bx-=P(10)+t.View;PaintViewSwitch(g,new Rectangle(bx,cy-P(18),t.View,P(36)));
             // Filters
             var fr=filterRect;int fy=fr.Y,fh=fr.Height-P(m.FtB);int chipH=Math.Max(P(30),(int)Math.Ceiling(LH(11)+12*s+2*s));int fx=fr.X+P(m.FtX);
             var chips=new List<KeyValuePair<string,string>>{new KeyValuePair<string,string>("all","전체")};foreach(var c in AllCategories())chips.Add(new KeyValuePair<string,string>(c,DesktopTheme.CategoryName(c)));
@@ -466,7 +495,9 @@ namespace PetCalendarDesktop {
             string count=weekView?WeekCount():VisibleCount();var mf=F(9,400,null,"mono");int mw=Ui.Width(count,mf);
             // The hint uses what the schedule count leaves, shortened with "…", and disappears when too little is left.
             int hintW=br.Right-P(m.BottomX)-mw-P(16)-(bx0+P(10));
-            if(hintW>=P(90))Ui.Text(g,weekView?"빈 시간을 누르거나 위아래로 끌어 일정 추가 · 날짜는 끌어서 옮기기":"날짜 선택 · 한 번 더 누르면 일정 추가 · 여러 날짜를 끌면 기간 일정",bf,new Rectangle(bx0+P(10),br.Y+P(1),hintW,br.Height-P(1)),Ui.C("#99886c"),TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);Ui.Text(g,count,mf,new Rectangle(br.Right-P(m.BottomX)-mw-2,br.Y+P(1),mw+2,br.Height-P(1)),Ui.C("#99886c"),TextFormatFlags.VerticalCenter|TextFormatFlags.Right);
+            bottomHintBox=hintW>=P(90)?new Rectangle(bx0+P(10),br.Y+P(1),hintW,br.Height-P(1)):Rectangle.Empty;bottomCountBox=new Rectangle(br.Right-P(m.BottomX)-mw-2,br.Y+P(1),mw+2,br.Height-P(1));
+            if(!bottomHintBox.IsEmpty)Ui.Text(g,weekView?"빈 시간을 누르거나 위아래로 끌어 일정 추가 · 날짜는 끌어서 옮기기":"날짜 선택 · 한 번 더 누르면 일정 추가 · 여러 날짜를 끌면 기간 일정",bf,bottomHintBox,Ui.C("#99886c"),TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
+            Ui.Text(g,count,mf,bottomCountBox,Ui.C("#99886c"),TextFormatFlags.VerticalCenter|TextFormatFlags.Right);
         }
         int[] RowHeights(){if(!m.Fit)return GridRowHeights(gridRect.Width);var h=new int[rows];for(int r=0;r<rows;r++)h[r]=gridRect.Height*(r+1)/rows-gridRect.Height*r/rows;return h;}
         int Density(int rowHeight){float h=rowHeight/s;return m.Fit?(h<76?0:h<100?1:h<125?2:3):3;}
@@ -629,6 +660,14 @@ namespace PetCalendarDesktop {
             if(o.startDate!=o.endDate||e.repeat!="none")h+=6*s+Css(11)*1.7f*s;
             h+=12*s+2*s;return (int)Math.Ceiling(Math.Max(h,62*s));
         }
+        // Header row of one event: time on the left, category name and D-day tag on the right.
+        // Returns time, name and tag rectangles (an empty name means it was dropped); they never overlap.
+        // A narrow card cuts the name with an ellipsis first and drops it last, so the time and D-day tag keep their place.
+        internal static Rectangle[] DayHeaderRects(int x,int y,int width,int height,int timeW,int nameW,int tagW,int gap,int minName){
+            int tagX=x+width-tagW,nameRoom=Math.Min(nameW,width-timeW-gap-tagW);
+            if(nameRoom<nameW&&nameRoom<minName)return new[]{new Rectangle(x,y,Math.Max(0,width-tagW-gap),height),Rectangle.Empty,new Rectangle(tagX,y,tagW,height)};
+            return new[]{new Rectangle(x,y,width-nameRoom-tagW-gap,height),new Rectangle(tagX-nameRoom,y,nameRoom,height),new Rectangle(tagX,y,tagW,height)};
+        }
         void PaintDayEvents(Graphics g,Rectangle area){
             var items=SelectedRows();int y=area.Y;
             if(items.Count==0){PaintEmptyDay(g,area);return;}
@@ -640,8 +679,9 @@ namespace PetCalendarDesktop {
                 int x=card.X+P(4)+P(10);var box=new RectangleF(x,card.Y+(card.Height-16*s)/2,16*s,16*s);Ui.CheckBox(g,box,done,Hover(id+"-check"),true,5*s,s,fill);
                 string eid=e.id,occ=o.startDate;AddHit(id+"-check",Rectangle.Round(new RectangleF(box.X-3*s,box.Y-3*s,22*s,22*s)),()=>ToggleEvent(eid,occ),e.repeat=="none"?"일정 완료":"이 회차만 완료",Page(card));
                 x+=P(26);int actionsW=P(34);int textW=card.Right-actionsW-P(12)-x;int ty0=card.Y+P(12);
-                var small=F(11);string time=e.startTime!=""?e.startTime+(e.endTime!=""?" – "+e.endTime:""):"종일";string cat=DesktopTheme.CategoryName(e.category)+(IsDdayOccurrence(o)?" · D-day":"");
-                int lh=(int)Math.Round(Css(11)*1.5f*s);Ui.Text(g,time,small,new Rectangle(x,ty0,textW,lh),Ui.C("#79694f"),TextFormatFlags.VerticalCenter);int cw=Ui.Width(cat,F(11,400,cat));Ui.Text(g,cat,F(11,400,cat),new Rectangle(x+textW-cw,ty0,cw+2,lh),Ui.C("#79694f"),TextFormatFlags.VerticalCenter);
+                var small=F(11);string time=e.startTime!=""?e.startTime+(e.endTime!=""?" – "+e.endTime:""):"종일";string name=DesktopTheme.CategoryName(e.category),tag=IsDdayOccurrence(o)?" · D-day":"";var catFont=F(11,400,name+tag);
+                int lh=(int)Math.Round(Css(11)*1.5f*s);var header=DayHeaderRects(x,ty0,textW,lh,Ui.Width(time,small),Ui.Width(name,catFont),Ui.Width(tag,catFont),P(8),P(24));
+                Ui.Text(g,time,small,header[0],Ui.C("#79694f"),TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);Ui.Text(g,name,catFont,header[1],Ui.C("#79694f"),TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);Ui.Text(g,tag,catFont,header[2],Ui.C("#79694f"),TextFormatFlags.VerticalCenter);
                 ty0+=lh+P(5);var tf=F(12,700,e.title,null,done?FontStyle.Strikeout:FontStyle.Regular);ty0+=Ui.Paragraph(g,e.title,tf,x,ty0,textW,Css(12)*1.6f*s,done?Ui.C("#7b7060"):DesktopTheme.Ink);
                 if(e.note!=""){ty0+=P(5);ty0+=Ui.Paragraph(g,e.note,F(10,400,e.note),x,ty0,textW,Css(10)*1.7f*s,Ui.C("#93836a"));}
                 if(o.startDate!=o.endDate||e.repeat!="none"){ty0+=P(6);int mx=x;var mf=F(11);int mh=(int)Math.Round(Css(11)*1.7f*s);
@@ -688,7 +728,16 @@ namespace PetCalendarDesktop {
             taskScroll.Bounds=Page(list);taskScroll.Clamp();
             Push(-taskScroll.Offset,list);Apply(g);PaintTasks(g,new Rectangle(list.X+P(16),list.Y+P(5),width,content));Pop(g);Ui.ScrollBar(g,Shifted(taskScroll),s);
         }
-        List<CalendarTask> TaskRows(){return state.tasks.Where(t=>!state.settings.hideCompleted||!t.done).OrderBy(t=>t.done).ThenBy(t=>t.dueDate==""?"9999":t.dueDate,StringComparer.Ordinal).ThenBy(t=>t.createdAt,StringComparer.Ordinal).ToList();}
+        // Every save replaces `state` with a new object, so the sorted rows are reused until the state or the hide-completed setting changes.
+        CalendarState taskRowsState;bool taskRowsHideCompleted;List<CalendarTask> taskRows;
+        List<CalendarTask> TaskRows(){
+            bool hide=state.settings.hideCompleted;
+            if(taskRows==null||!ReferenceEquals(taskRowsState,state)||taskRowsHideCompleted!=hide){
+                taskRowsState=state;taskRowsHideCompleted=hide;
+                taskRows=state.tasks.Where(t=>!hide||!t.done).OrderBy(t=>t.done).ThenBy(t=>t.dueDate==""?"9999":t.dueDate,StringComparer.Ordinal).ThenBy(t=>t.createdAt,StringComparer.Ordinal).ToList();
+            }
+            return taskRows;
+        }
         int TaskItemHeight(CalendarTask t,int width){int textW=width-P(16)-P(8)-P(8)-P(16);float h=24*s+Ui.Wrap(t.title,F(11,400,t.title),textW).Count*Css(11)*1.7f*s;if(t.dueDate!="")h+=3*s+Css(11)*1.7f*s;return (int)Math.Ceiling(h+s);}
         int TasksContentHeight(int width){var list=TaskRows();if(list.Count==0)return (int)Math.Ceiling(28*s+Css(11)*1.8f*s);int h=list.Take(limits["tasks"]).Sum(t=>TaskItemHeight(t,width));if(list.Count>limits["tasks"])h+=MoreHeight()+P(12);return h;}
         void PaintTasks(Graphics g,Rectangle area){
@@ -796,17 +845,18 @@ namespace PetCalendarDesktop {
         protected override void OnLostFocus(EventArgs e){base.OnLostFocus(e);Invalidate();}
         protected override bool ProcessCmdKey(ref Message msg,Keys keyData){
             if(modal)return base.ProcessCmdKey(ref msg,keyData);
-            // Text boxes keep their own Ctrl+Z for typing.
+            // Text boxes keep their own Ctrl+C/V/Z for typing. The due-date field keeps Ctrl+C/V only; its Ctrl+Z/Y still undo and redo.
             bool typing=searchBox.ContainsFocus||taskTitle.ContainsFocus;
+            bool dueTyping=taskDue.ContainsFocus;
             if(keyData==(Keys.Control|Keys.F)){focusId=null;searchBox.Focus();searchBox.SelectAll();return true;}
-            if(!typing&&keyData==(Keys.Control|Keys.C)){CopyEvent();return true;}
-            if(!typing&&keyData==(Keys.Control|Keys.V)){PasteEvent();return true;}
+            if(!typing&&!dueTyping&&keyData==(Keys.Control|Keys.C)){CopyEvent();return true;}
+            if(!typing&&!dueTyping&&keyData==(Keys.Control|Keys.V)){PasteEvent();return true;}
             if(!typing&&keyData==(Keys.Control|Keys.Z)){UndoKey();return true;}
             if(!typing&&(keyData==(Keys.Control|Keys.Y)||keyData==(Keys.Control|Keys.Shift|Keys.Z))){RedoKey();return true;}
             if(keyData==Keys.Tab||keyData==(Keys.Tab|Keys.Shift)){if(Focused){MoveFocus(keyData==Keys.Tab?1:-1);return true;}}
             return base.ProcessCmdKey(ref msg,keyData);
         }
-        void MoveFocus(int dir){var list=hits.Where(h=>h.Focusable&&h.Click!=null).Select(h=>h.Id).Distinct().ToList();if(list.Count==0)return;int i=focusId==null?(dir>0?-1:list.Count):list.IndexOf(focusId);i+=dir;if(i<0||i>=list.Count){focusId=null;Invalidate();if(dir>0)searchBox.Focus();else SelectNextControl(this,false,true,true,true);return;}focusId=list[i];Invalidate();}
+        void MoveFocus(int dir){var list=hits.Where(h=>h.Focusable&&h.Click!=null).Select(h=>h.Id).Distinct().ToList();if(list.Count==0)return;int i=focusId==null?(dir>0?-1:list.Count):list.IndexOf(focusId);i+=dir;if(i<0||i>=list.Count){focusId=null;Invalidate();if(dir>0)searchBox.Focus();else SelectNextControl(this,false,true,true,true);return;}focusId=list[i];Invalidate();NotifyFocusedDay();}
         protected override void OnKeyDown(KeyEventArgs e){
             base.OnKeyDown(e);if(modal||e.Control||e.Alt)return;
             if((e.KeyCode==Keys.Enter||e.KeyCode==Keys.Space)&&focusId!=null){var h=hits.FirstOrDefault(x=>x.Id==focusId);if(h!=null&&h.Click!=null){if(focusId.StartsWith("cell-")&&!focusId.Contains("-check")){JumpTo(focusId.Substring(5));OpenEvent(null,selected,false);}else h.Click();}e.Handled=true;return;}
@@ -827,6 +877,148 @@ namespace PetCalendarDesktop {
             if(step!=0){JumpTo(Rules.AddDays(selected,step));e.Handled=true;return true;}
             if(e.KeyCode==Keys.Enter){OpenEvent(null,selected,false);e.Handled=e.SuppressKeyPress=true;return true;}
             return false;
+        }
+        // ---------- Accessibility ----------
+        // The month grid and the week view are custom-drawn, so each shown date is exposed as its own element. The
+        // elements use the same geometry and index as the painting (PaintGrid or PaintWeekHeader), so the tree matches what is drawn.
+        List<DayCellAccessible> dayCellItems;string announcedGrid,announcedSelected;
+        List<DayCellAccessible> DayCellItems(){
+            if(dayCellItems!=null)return dayCellItems;
+            var list=new List<DayCellAccessible>();
+            if(weekView&&m!=null){
+                var index=WeekIndex();string week=WeekStart(),today=Rules.Key(DateTime.Today);
+                for(int d=0;d<7;d++){
+                    string key=Rules.AddDays(week,d);string holiday;holidays.TryGetValue(key,out holiday);
+                    list.Add(new DayCellAccessible(this,d,key,WeekColumn(weekdaysRect,d),DayCellName(key,index[key].Count,holiday,today)));
+                }
+            }else if(m!=null&&rows>0){
+                var range=RangeForMonth();var index=MonthIndex();string today=Rules.Key(DateTime.Today);var heights=RowHeights();int y=gridRect.Y;
+                for(int r=0;r<rows;r++){
+                    for(int c=0;c<7;c++){
+                        int x0=gridRect.X+gridRect.Width*c/7,x1=gridRect.X+gridRect.Width*(c+1)/7;string key=Rules.AddDays(range.Key,r*7+c);
+                        List<Occurrence> items;int count=index.TryGetValue(key,out items)?items.Count:0;string holiday;holidays.TryGetValue(key,out holiday);
+                        list.Add(new DayCellAccessible(this,list.Count,key,new Rectangle(x0,y,x1-x0,heights[r]),DayCellName(key,count,holiday,today)));
+                    }
+                    y+=heights[r];
+                }
+            }
+            dayCellItems=list;return list;
+        }
+        // The week view has no other-month dates: every shown day is part of the visible week.
+        string DayCellName(string key,int count,string holiday,string today){
+            string name=Rules.Date(key).ToString("yyyy년 M월 d일 dddd",Rules.Korean);
+            if(holiday!=null)name+=", "+holiday;
+            if(count>0)name+=", 일정 "+count+"개";
+            if(key==today)name+=", 오늘";
+            if(!weekView&&!key.StartsWith(month,StringComparison.Ordinal))name+=", 다른 달";
+            return name;
+        }
+        // Screen readers hear about a new month or week (the dates are read again) or a new selected date.
+        void NotifyDayCells(){
+            if(!IsHandleCreated)return;
+            string grid=weekView?"week "+WeekStart():"month "+month;
+            if(grid!=announcedGrid){announcedGrid=grid;announcedSelected=selected;RaiseDayEvent(AccessibleEvents.Reorder,0);return;}
+            if(selected!=announcedSelected){announcedSelected=selected;int i=DayCellItems().FindIndex(c=>c.Key==selected);if(i>=0)RaiseDayEvent(AccessibleEvents.Selection,DayCellChildId(i));}
+        }
+        // Tabbing onto a date tells screen readers which date has focus.
+        void NotifyFocusedDay(){
+            int i=focusId!=null&&focusId.StartsWith("cell-",StringComparison.Ordinal)?DayCellItems().FindIndex(c=>"cell-"+c.Key==focusId):-1;
+            if(i>=0)RaiseDayEvent(AccessibleEvents.Focus,DayCellChildId(i));
+        }
+        // The input controls come first in the tree, then the dates, so a date's child id is offset by the controls.
+        int DayCellChildId(int cellIndex){return Controls.Count+cellIndex+1;}
+        // childId 0 is the calendar itself; a child id is 1-based, as MSAA child ids are.
+        void RaiseDayEvent(AccessibleEvents accEvent,int childId){if(IsHandleCreated)NotifyWinEvent((uint)accEvent,Handle,-4,childId);}
+        protected override AccessibleObject CreateAccessibilityInstance(){return new CalendarAccessible(this);}
+        sealed class CalendarAccessible : ControlAccessibleObject {
+            readonly CalendarView owner;
+            public CalendarAccessible(CalendarView view):base(view){owner=view;}
+            // The search box and the new-task inputs keep their own elements; the shown dates follow them, then the shown task checkboxes.
+            public override int GetChildCount(){return owner.Controls.Count+owner.DayCellItems().Count+owner.TaskCheckItems().Count;}
+            public override AccessibleObject GetChild(int index){
+                if(index<0)return null;
+                if(index<owner.Controls.Count)return owner.Controls[index].AccessibilityObject;
+                var items=owner.DayCellItems();int i=index-owner.Controls.Count;
+                if(i<items.Count)return items[i];
+                var checks=owner.TaskCheckItems();i-=items.Count;
+                return i<checks.Count?checks[i]:null;
+            }
+            public override AccessibleObject HitTest(int x,int y){
+                var p=owner.PointToClient(new Point(x,y));
+                var check=owner.TaskCheckItems().FirstOrDefault(c=>c.Rect.Contains(p));
+                if(check!=null)return check;
+                p.Y+=owner.pageScroll.Offset;
+                var cell=owner.DayCellItems().FirstOrDefault(c=>c.Rect.Contains(p));
+                return cell??base.HitTest(x,y);
+            }
+        }
+        // One shown date. Its default action only selects the date, the same as a single click on the cell.
+        sealed class DayCellAccessible : AccessibleObject {
+            readonly CalendarView owner;readonly int index;readonly string name,key;readonly Rectangle rect;
+            internal string Key{get{return key;}}
+            internal Rectangle Rect{get{return rect;}}
+            public DayCellAccessible(CalendarView view,int position,string dateKey,Rectangle bounds,string label){owner=view;index=position;key=dateKey;rect=bounds;name=label;}
+            public override string Name{get{return name;}}
+            public override AccessibleRole Role{get{return AccessibleRole.Cell;}}
+            public override AccessibleStates State{get{
+                var state=AccessibleStates.Selectable|AccessibleStates.Focusable;
+                if(Key==owner.selected)state|=AccessibleStates.Selected;
+                if(owner.focusId=="cell-"+Key&&owner.Focused)state|=AccessibleStates.Focused;
+                return state;
+            }}
+            public override string DefaultAction{get{return "선택";}}
+            public override Rectangle Bounds{get{return owner.RectangleToScreen(owner.Page(Rect));}}
+            public override AccessibleObject Parent{get{return owner.AccessibilityObject;}}
+            public override void DoDefaultAction(){
+                if(owner.InvokeRequired){owner.Invoke(new Action(DoDefaultAction));return;}
+                if(!owner.modal)owner.CellClick(Key,true);
+            }
+            public override AccessibleObject Navigate(AccessibleNavigation direction){
+                if(direction!=AccessibleNavigation.Next&&direction!=AccessibleNavigation.Previous)return null;
+                var items=owner.DayCellItems();int i=index+(direction==AccessibleNavigation.Next?1:-1);
+                return i>=0&&i<items.Count?items[i]:null;
+            }
+        }
+        // Each shown task checkbox comes from the hit that painting recorded for it, so only the shown rows are exposed, in painted order.
+        List<TaskCheckAccessible> TaskCheckItems(){
+            var list=new List<TaskCheckAccessible>();
+            foreach(var h in hits){
+                if(!h.Id.StartsWith("task-",StringComparison.Ordinal)||!h.Id.EndsWith("-check",StringComparison.Ordinal))continue;
+                list.Add(new TaskCheckAccessible(this,list.Count,h.Id.Substring(5,h.Id.Length-5-6),h.Rect));
+            }
+            return list;
+        }
+        // One shown task checkbox. Its name carries the title, due date and completion state; its default action toggles completion, the same as a click.
+        sealed class TaskCheckAccessible : AccessibleObject {
+            readonly CalendarView owner;readonly int index;readonly string id;readonly Rectangle rect;
+            internal Rectangle Rect{get{return rect;}}
+            public TaskCheckAccessible(CalendarView view,int position,string taskId,Rectangle bounds){owner=view;index=position;id=taskId;rect=bounds;}
+            CalendarTask Task{get{return owner.state.tasks.FirstOrDefault(t=>t.id==id);}}
+            public override string Name{get{
+                var t=Task;if(t==null)return "";
+                string name=t.title;
+                if(t.dueDate!="")name+=", 마감 "+Rules.Date(t.dueDate).ToString("yyyy년 M월 d일",Rules.Korean);
+                return name+(t.done?", 완료됨":", 미완료");
+            }}
+            public override AccessibleRole Role{get{return AccessibleRole.CheckButton;}}
+            public override AccessibleStates State{get{
+                var flags=AccessibleStates.Focusable;
+                var t=Task;if(t!=null&&t.done)flags|=AccessibleStates.Checked;
+                if(owner.focusId=="task-"+id+"-check"&&owner.Focused)flags|=AccessibleStates.Focused;
+                return flags;
+            }}
+            public override string DefaultAction{get{var t=Task;return t!=null&&t.done?"완료 취소":"완료 표시";}}
+            public override Rectangle Bounds{get{return owner.RectangleToScreen(rect);}}
+            public override AccessibleObject Parent{get{return owner.AccessibilityObject;}}
+            public override void DoDefaultAction(){
+                if(owner.InvokeRequired){owner.Invoke(new Action(DoDefaultAction));return;}
+                if(!owner.modal&&Task!=null)owner.ToggleTask(id);
+            }
+            public override AccessibleObject Navigate(AccessibleNavigation direction){
+                if(direction!=AccessibleNavigation.Next&&direction!=AccessibleNavigation.Previous)return null;
+                var items=owner.TaskCheckItems();int i=index+(direction==AccessibleNavigation.Next?1:-1);
+                return i>=0&&i<items.Count?items[i]:null;
+            }
         }
         // Points in the window's sizing band fall through to the host window, which resizes.
         protected override void WndProc(ref Message msg){

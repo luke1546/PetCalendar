@@ -342,23 +342,26 @@ namespace PetCalendarDesktop {
         // dates are skipped in the series and a single copy is made for today.
         internal async void MoveToToday(List<Occurrence> items){
             if(saving||items.Count==0)return;string today=Rules.Key(DateTime.Today);
-            var bySeries=items.GroupBy(o=>o.@event.id).ToList();
-            bool ok=await Commit(s=>{
-                foreach(var group in bySeries){
-                    var series=s.events.FirstOrDefault(e=>e.id==group.Key);if(series==null)continue;
-                    var first=group.OrderBy(o=>o.startDate,StringComparer.Ordinal).First();int span=(Rules.Date(first.endDate)-Rules.Date(first.startDate)).Days;
-                    if(series.repeat=="none"){
-                        if(series.pinnedDate!="")series.pinnedDate=today;
-                        series.startDate=today;series.endDate=Rules.AddDays(today,span);
-                    }else{
-                        var copy=Codec.Read<CalendarEvent>(Codec.Json(series));copy.id=Guid.NewGuid().ToString();copy.startDate=today;copy.endDate=Rules.AddDays(today,span);
-                        copy.repeat="none";copy.repeatUntil="";copy.completedDates=new string[0];copy.excludedDates=new string[0];copy.pinned=false;copy.pinnedDate="";
-                        series.excludedDates=series.excludedDates.Concat(group.Select(o=>o.startDate)).Distinct().ToArray();
-                        s.events=s.events.Concat(new[]{copy}).ToArray();
-                    }
-                }
-            });
+            bool ok=await Commit(s=>MoveToTodayIn(s,items,today));
             if(ok){JumpTo(today);UndoToast(items.Count==1?"오늘로 옮겼어요":"일정 "+items.Count+"개를 오늘로 옮겼어요",items.Count==1?items[0].@event.title:"놓친 일정",()=>Task.FromResult(false),"옮기기를 되돌렸어요");}
+        }
+        // The change MoveToToday saves. A repeating series that already occurs today keeps its own today,
+        // so no copy is made (a copy would show the same schedule twice).
+        internal static void MoveToTodayIn(CalendarState s,List<Occurrence> items,string today){
+            foreach(var group in items.GroupBy(o=>o.@event.id).ToList()){
+                var series=s.events.FirstOrDefault(e=>e.id==group.Key);if(series==null)continue;
+                var first=group.OrderBy(o=>o.startDate,StringComparer.Ordinal).First();int span=(Rules.Date(first.endDate)-Rules.Date(first.startDate)).Days;
+                if(series.repeat=="none"){
+                    if(series.pinnedDate!="")series.pinnedDate=today;
+                    series.startDate=today;series.endDate=Rules.AddDays(today,span);
+                }else{
+                    series.excludedDates=series.excludedDates.Concat(group.Select(o=>o.startDate)).Distinct().ToArray();
+                    if(Rules.Occurrences(new[]{series},today,today).Count>0)continue;
+                    var copy=Codec.Read<CalendarEvent>(Codec.Json(series));copy.id=Guid.NewGuid().ToString();copy.startDate=today;copy.endDate=Rules.AddDays(today,span);
+                    copy.repeat="none";copy.repeatUntil="";copy.completedDates=new string[0];copy.excludedDates=new string[0];copy.pinned=false;copy.pinnedDate="";
+                    s.events=s.events.Concat(new[]{copy}).ToArray();
+                }
+            }
         }
         internal async void CompleteOccurrences(List<Occurrence> items){
             if(saving||items.Count==0)return;
@@ -369,24 +372,40 @@ namespace PetCalendarDesktop {
         // With a folder and an interval set (this PC only, in ui-state.json), the whole-app backup
         // is written there once a day or week while the app runs; the newest 10 files are kept.
         internal const string AutoBackupPrefix="펫캘린더-자동백업-";
-        DateTime nextBackupCheck=DateTime.Now.AddSeconds(20);bool backupRunning;string lastBackupError;
+        DateTime nextBackupCheck=DateTime.Now.AddSeconds(20);bool backupRunning,backupQueued;string lastBackupError;
         void AutoBackupTick(){if(DateTime.Now<nextBackupCheck)return;nextBackupCheck=DateTime.Now.AddMinutes(5);if(AutoBackupDue())RunAutoBackup(false);}
         internal bool AutoBackupDue(){
             var p=prefs.Value;if(p.backupInterval=="off"||String.IsNullOrEmpty(p.backupFolder))return false;
             DateTime last;if(!DateTime.TryParse(p.lastAutoBackup,CultureInfo.InvariantCulture,DateTimeStyles.RoundtripKind,out last))return true;
             return DateTime.Now-last.ToLocalTime()>=(p.backupInterval=="weekly"?TimeSpan.FromDays(7):TimeSpan.FromDays(1));
         }
+        // A new folder starts its own schedule: the last backup time belonged to the old folder, so the next check runs at once.
+        // Choosing the same folder again changes nothing.
+        internal bool SetBackupFolder(string folder){
+            var p=prefs.Value;if(String.Equals(p.backupFolder,folder,StringComparison.OrdinalIgnoreCase))return false;
+            p.backupFolder=folder;p.lastAutoBackup="";prefs.Save();return true;
+        }
+        // A backup asked for while another is running (for example right after a folder change) is queued, and runs once
+        // the current one ends, if the schedule still says it is due. Only one queued run is kept, so nothing runs twice.
         internal async Task<string> RunAutoBackup(bool manual){
-            if(backupRunning)return null;backupRunning=true;
+            if(backupRunning){backupQueued=true;return null;}
+            string file=await WriteAutoBackup(manual);
+            if(backupQueued){backupQueued=false;if(AutoBackupDue())await RunAutoBackup(false);}
+            return file;
+        }
+        async Task<string> WriteAutoBackup(bool manual){
+            backupRunning=true;
             try{
                 string folder=prefs.Value.backupFolder;if(String.IsNullOrEmpty(folder))throw new AppError(400,"백업 폴더를 먼저 골라 주세요.");
                 var backup=await Api("GET","/api/backup");
                 Directory.CreateDirectory(folder);
-                string file=Path.Combine(folder,AutoBackupPrefix+DateTime.Now.ToString("yyyy-MM-dd-HHmm",CultureInfo.InvariantCulture)+".json");
+                string file=NewBackupPath(folder);
                 File.WriteAllText(file+".tmp",JsonPretty.Write(backup),new System.Text.UTF8Encoding(false));
-                if(File.Exists(file))File.Delete(file);File.Move(file+".tmp",file);
+                File.Move(file+".tmp",file);
                 foreach(var old in new DirectoryInfo(folder).GetFiles(AutoBackupPrefix+"*.json").OrderByDescending(f=>f.Name,StringComparer.Ordinal).Skip(10)){try{old.Delete();}catch(Exception){}}
-                prefs.Value.lastAutoBackup=DateTime.UtcNow.ToString("o",CultureInfo.InvariantCulture);prefs.Save();lastBackupError=null;
+                // If the folder was changed while this backup was running, the new folder still has no backup, so its schedule is left alone.
+                if(String.Equals(prefs.Value.backupFolder,folder,StringComparison.OrdinalIgnoreCase)){prefs.Value.lastAutoBackup=DateTime.UtcNow.ToString("o",CultureInfo.InvariantCulture);prefs.Save();}
+                lastBackupError=null;
                 if(manual)Toast("백업 파일을 만들었어요",Path.GetFileName(file));
                 foreach(var d in DialogForm.Open.OfType<SettingsDialog>())d.RenderBackupStatus();
                 return file;
@@ -396,19 +415,26 @@ namespace PetCalendarDesktop {
                 lastBackupError=error.Message;return null;
             }finally{backupRunning=false;}
         }
+        // The stamp goes down to the millisecond, so a second backup in the same minute gets its own file and
+        // the first one stays. Names still sort by time, which the newest-10 rule relies on.
+        internal static string NewBackupPath(string folder){
+            while(true){
+                string path=Path.Combine(folder,AutoBackupPrefix+DateTime.Now.ToString("yyyy-MM-dd-HHmmssfff",CultureInfo.InvariantCulture)+".json");
+                if(!File.Exists(path)&&!File.Exists(path+".tmp"))return path;
+                System.Threading.Thread.Sleep(1);
+            }
+        }
         // ---------- .ics import ----------
-        // Adds the schedules of an iCalendar export; ones already here (same title, date and
-        // start time) are skipped so importing the same file twice adds nothing.
+        // Adds the schedules of an iCalendar export; ones already here (same title, dates, times and
+        // repeat) are skipped so importing the same file twice adds nothing.
         internal async void ImportIcs(string file){
             IcsImport.Result parsed;
             try{
                 if(new FileInfo(file).Length>20*1024*1024)throw new AppError(400,"20MB 이하의 .ics 파일만 가져올 수 있어요.");
                 parsed=IcsImport.Parse(File.ReadAllText(file,System.Text.Encoding.UTF8),DefaultCategory(),state.settings.defaultReminder);
             }catch(Exception error){Toast("일정 파일을 읽지 못했어요",error.Message,"error");return;}
-            var existing=new HashSet<string>(state.events.Select(x=>x.title+"|"+x.startDate+"|"+x.startTime));
-            var fresh=new List<CalendarEvent>();int duplicates=0;
-            foreach(var e in parsed.Events){if(existing.Add(e.title+"|"+e.startDate+"|"+e.startTime))fresh.Add(e);else duplicates++;}
-            if(fresh.Count==0){Toast(parsed.Events.Count==0?"가져올 일정이 없어요":"이미 모두 들어 있어요",parsed.Events.Count==0?"파일에서 일정(VEVENT)을 찾지 못했어요.":"같은 일정 "+duplicates+"개를 건너뛰었어요.");return;}
+            int duplicates;var fresh=IcsImport.FreshEvents(state.events,parsed.Events,out duplicates);
+            if(fresh.Count==0){string noticeTitle,noticeDetail;IcsImport.NothingToImport(parsed,duplicates,out noticeTitle,out noticeDetail);Toast(noticeTitle,noticeDetail);return;}
             if(state.events.Length+fresh.Count>10000){Toast("일정이 너무 많아요","일정은 모두 합쳐 10,000개까지 저장할 수 있어요.","error");return;}
             var notes=new List<string>();
             if(duplicates>0)notes.Add("이미 있는 일정 "+duplicates+"개는 건너뜁니다.");

@@ -74,6 +74,7 @@ namespace PetCalendarDesktop {
         WidgetSettings settings;
         string selected=Rules.Key(DateTime.Today),month=Rules.Key(DateTime.Today).Substring(0,7),today=Rules.Key(DateTime.Today);
         bool closing,busy,rendering,loaded,layingOut,restoringBounds;
+        static readonly Size WidgetMinimum=new Size(340,480);
         CalendarState renderedState,rowsState;string renderedDate,renderedMonth,renderedToday,rowsDate;
         Occurrence[] cachedRows;
         public event Action VisibilityPreferenceChanged;
@@ -88,7 +89,7 @@ namespace PetCalendarDesktop {
             if(settings==null)settings=new WidgetSettings();
             SuspendLayout();AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;
             Text="펫 캘린더 · 바탕화면 위젯";ShowInTaskbar=false;FormBorderStyle=FormBorderStyle.None;Padding=new Padding(12);MaximizeBox=false;MinimizeBox=false;StartPosition=FormStartPosition.Manual;
-            BackColor=DesktopTheme.Paper;ForeColor=DesktopTheme.Ink;Font=DesktopTheme.UiFont(10+DesktopTheme.TextScale);MinimumSize=new Size(340,480);Size=new Size(380,590);DoubleBuffered=true;SetStyle(ControlStyles.ResizeRedraw,true);
+            BackColor=DesktopTheme.Paper;ForeColor=DesktopTheme.Ink;Font=DesktopTheme.UiFont(10+DesktopTheme.TextScale);MinimumSize=WidgetMinimum;Size=new Size(380,590);DoubleBuffered=true;SetStyle(ControlStyles.ResizeRedraw,true);
             layout.Name="widget-layout";layout.Dock=DockStyle.Fill;layout.Margin=Padding.Empty;layout.ColumnCount=1;layout.RowCount=5;
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
             foreach(float height in new float[]{40,196,54,42,0})layout.RowStyles.Add(new RowStyle(height==0?SizeType.Percent:SizeType.Absolute,height==0?100:height));
@@ -128,7 +129,7 @@ namespace PetCalendarDesktop {
                 var area=Screen.PrimaryScreen.WorkingArea;var rect=new Rectangle(settings.x,settings.y,Math.Max(MinimumSize.Width,Math.Min(DesktopTheme.Px(this,1000),settings.width)),Math.Max(MinimumSize.Height,Math.Min(DesktopTheme.Px(this,1400),settings.height)));
                 var screen=Screen.AllScreens.FirstOrDefault(s=>s.WorkingArea.IntersectsWith(rect));if(screen!=null)area=screen.WorkingArea;
                 if(settings.x==-1&&settings.y==-1){rect.Width=DesktopTheme.Px(this,380);rect.Height=DesktopTheme.Px(this,590);rect.X=area.Right-rect.Width-DesktopTheme.Px(this,20);rect.Y=area.Top+DesktopTheme.Px(this,24);}
-                rect.Width=Math.Min(rect.Width,area.Width);rect.Height=Math.Min(rect.Height,area.Height);rect.X=Math.Max(area.Left,Math.Min(area.Right-rect.Width,rect.X));rect.Y=Math.Max(area.Top,Math.Min(area.Bottom-rect.Height,rect.Y));Bounds=rect;
+                rect.Width=Math.Min(rect.Width,area.Width);rect.Height=Math.Min(rect.Height,area.Height);rect.X=Math.Max(area.Left,Math.Min(area.Right-rect.Width,rect.X));rect.Y=Math.Max(area.Top,Math.Min(area.Bottom-rect.Height,rect.Y));ApplyBounds(rect);
             }finally{restoringBounds=false;}FitCalendar();
         }
         protected override void OnLoad(EventArgs e){base.OnLoad(e);RestoreSavedBounds();}
@@ -143,9 +144,22 @@ namespace PetCalendarDesktop {
         void Persist(){if(!loaded||restoringBounds)return;settings.x=Left;settings.y=Top;settings.width=Width;settings.height=Height;try{StateStore.Atomic(path,Codec.Json(settings),File.Exists(path)?path+".bak":null);}catch(Exception e){log(e);}}
         internal WidgetSettings BackupPreferences(){if(loaded&&Visible){settings.x=Left;settings.y=Top;settings.width=Width;settings.height=Height;}return Codec.Read<WidgetSettings>(Codec.Json(settings));}
         internal static WidgetSettings CheckBackup(object value){WidgetSettings s;try{s=Codec.Read<WidgetSettings>(Codec.Json(value));}catch{throw new AppError(400,"위젯 백업 설정을 확인해 주세요.");}if(s==null||s.width<200||s.width>10000||s.height<200||s.height>10000||s.x< -100000||s.x>100000||s.y< -100000||s.y>100000)throw new AppError(400,"위젯 백업 설정을 확인해 주세요.");return s;}
+        // A backup can come from a bigger or different monitor: fit its size to the monitor it lands on and move it back inside that working area.
+        Rectangle FitBounds(WidgetSettings value){
+            bool keepPosition=value.x==-1||value.y==-1;int x=keepPosition?Left:value.x,y=keepPosition?Top:value.y;
+            var wanted=new Rectangle(x,y,value.width,value.height);var screen=Screen.AllScreens.FirstOrDefault(s=>s.WorkingArea.IntersectsWith(wanted));
+            return FitToArea(value,(screen==null?Screen.PrimaryScreen:screen).WorkingArea,x,y);
+        }
+        // A monitor shorter or narrower than WidgetMinimum still gets a window that fits it, so the minimum is capped to the working area.
+        internal static Rectangle FitToArea(WidgetSettings value,Rectangle area,int x,int y){
+            int width=Math.Min(area.Width,Math.Max(WidgetMinimum.Width,value.width)),height=Math.Min(area.Height,Math.Max(WidgetMinimum.Height,value.height));
+            return new Rectangle(Math.Max(area.Left,Math.Min(area.Right-width,x)),Math.Max(area.Top,Math.Min(area.Bottom-height,y)),width,height);
+        }
+        // WinForms grows a window back to MinimumSize when Bounds is smaller, which can push it off a short monitor, so lower the minimum to the applied size first.
+        void ApplyBounds(Rectangle rect){MinimumSize=new Size(Math.Min(WidgetMinimum.Width,rect.Width),Math.Min(WidgetMinimum.Height,rect.Height));Bounds=rect;}
         internal void RestorePreferences(WidgetSettings value){
             saveTimer.Stop();settings=Codec.Read<WidgetSettings>(Codec.Json(value));
-            restoringBounds=true;try{Size=new Size(settings.width,settings.height);if(settings.x!=-1&&settings.y!=-1){var target=new Rectangle(settings.x,settings.y,Width,Height);bool visible=false;foreach(var screen in Screen.AllScreens)if(screen.WorkingArea.IntersectsWith(target)){visible=true;break;}if(visible)Location=new Point(settings.x,settings.y);}}finally{restoringBounds=false;}
+            restoringBounds=true;try{ApplyBounds(FitBounds(settings));}finally{restoringBounds=false;}
             pin.Checked=settings.topmost;positionLock.Checked=settings.locked;showDday.Checked=settings.showDday;TopMost=settings.topmost;dday.Visible=settings.showDday;
             if(settings.enabled)ShowWidget();else HideWidget();FitCalendar();Persist();NotifyPreference();
         }
@@ -216,6 +230,7 @@ namespace PetCalendarDesktop {
         public readonly FlowLayoutPanel Items=new FlowLayoutPanel();
         public readonly ThemeScrollBar Scrollbar=new ThemeScrollBar();
         bool reflowing;
+        readonly WheelNotch wheel=new WheelNotch();
         int TotalHeight {get{return Items.Controls.Cast<Control>().Sum(c=>c.Height+c.Margin.Vertical);}}
         public int ContentWidth {get{return Math.Max(1,ClientSize.Width-(TotalHeight>ClientSize.Height?DesktopTheme.Px(this,18):0));}}
         public WidgetAgenda(){
@@ -226,7 +241,7 @@ namespace PetCalendarDesktop {
             Controls.Add(Items);Controls.Add(Scrollbar);Scrollbar.BringToFront();
         }
         void BindWheel(Control control){control.MouseWheel+=Wheel;foreach(Control child in control.Controls)BindWheel(child);control.ControlAdded+=delegate(object sender,ControlEventArgs e){BindWheel(e.Control);};}
-        void Wheel(object sender,MouseEventArgs e){if(e is HandledMouseEventArgs&&((HandledMouseEventArgs)e).Handled)return;Scrollbar.GlideBy(-e.Delta/120*DesktopTheme.Px(this,48));if(e is HandledMouseEventArgs)((HandledMouseEventArgs)e).Handled=true;}
+        void Wheel(object sender,MouseEventArgs e){if(e is HandledMouseEventArgs&&((HandledMouseEventArgs)e).Handled)return;int notches=wheel.Take(e.Delta);if(notches!=0)Scrollbar.GlideBy(-notches*DesktopTheme.Px(this,48));if(e is HandledMouseEventArgs)((HandledMouseEventArgs)e).Handled=true;}
         protected override void OnMouseWheel(MouseEventArgs e){Wheel(this,e);}
         protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);Reflow();}
         public void Reflow(){if(reflowing||Items==null||Scrollbar==null)return;reflowing=true;try{
@@ -234,6 +249,12 @@ namespace PetCalendarDesktop {
             Scrollbar.Bounds=new Rectangle(Math.Max(0,ClientSize.Width-DesktopTheme.Px(this,12)),0,DesktopTheme.Px(this,12),ClientSize.Height);
             Items.SetBounds(0,-Scrollbar.Value,ContentWidth,Math.Max(1,total));
         }finally{reflowing=false;}}
+    }
+    // Turns wheel deltas into whole notches (120 each). Touchpads and high-resolution wheels send
+    // smaller deltas; the remainder is kept so they add up, and an opposite turn cancels it.
+    sealed class WheelNotch {
+        int rest;
+        public int Take(int delta){int total=rest+delta,notches=total/120;rest=total-notches*120;return notches;}
     }
     // Themed scrollbar + mouse wheel for a multiline TextBox (memo fields, sticky notes).
     // The native bar ignores the theme, and dialog wheel hooks used to swallow its wheel.
@@ -279,8 +300,9 @@ namespace PetCalendarDesktop {
         public int Maximum {get{return maximum;}}
         public int Value {get{return value;}set{int next=Math.Max(0,Math.Min(maximum,value));glide.Offset=next;if(this.value==next)return;this.value=next;Invalidate();if(ValueChanged!=null)ValueChanged();}}
         // Wheel scrolling glides like the calendar's lists; setting Value directly ends a glide.
-        readonly ScrollModel glide=new ScrollModel();
+        readonly ScrollModel glide=new ScrollModel();readonly WheelNotch wheel=new WheelNotch();
         public void GlideBy(int amount){glide.Content=maximum+viewport;glide.Viewport=viewport;glide.Offset=value;glide.GlideBy(amount,()=>Value=glide.Offset);}
+        internal double GlideTarget{get{return glide.GlideTarget;}}
         public ThemeScrollBar(){DoubleBuffered=true;SetStyle(ControlStyles.ResizeRedraw|ControlStyles.Selectable,true);TabStop=true;Cursor=Cursors.Hand;AccessibleRole=AccessibleRole.ScrollBar;BackColor=DesktopTheme.Paper;}
         public void SetMetrics(int content,int visible){total=Math.Max(1,content);viewport=Math.Max(1,visible);maximum=Math.Max(0,content-visible);Value=value;Invalidate();}
         public void ScrollBy(int amount){Value+=amount;}
@@ -296,7 +318,7 @@ namespace PetCalendarDesktop {
         protected override void OnMouseCaptureChanged(EventArgs e){base.OnMouseCaptureChanged(e);if(!Capture){dragging=false;Invalidate();}}
         protected override void OnMouseEnter(EventArgs e){hovered=true;Invalidate();base.OnMouseEnter(e);}
         protected override void OnMouseLeave(EventArgs e){hovered=false;Invalidate();base.OnMouseLeave(e);}
-        protected override void OnMouseWheel(MouseEventArgs e){GlideBy(-e.Delta/120*DesktopTheme.Px(this,48));if(e is HandledMouseEventArgs)((HandledMouseEventArgs)e).Handled=true;}
+        protected override void OnMouseWheel(MouseEventArgs e){int notches=wheel.Take(e.Delta);if(notches!=0)GlideBy(-notches*DesktopTheme.Px(this,48));if(e is HandledMouseEventArgs)((HandledMouseEventArgs)e).Handled=true;}
         protected override bool IsInputKey(Keys keys){return keys==Keys.Up||keys==Keys.Down||keys==Keys.PageUp||keys==Keys.PageDown||keys==Keys.Home||keys==Keys.End||base.IsInputKey(keys);}
         protected override void OnKeyDown(KeyEventArgs e){base.OnKeyDown(e);int step=DesktopTheme.Px(this,32);switch(e.KeyCode){case Keys.Up:ScrollBy(-step);break;case Keys.Down:ScrollBy(step);break;case Keys.PageUp:ScrollBy(-viewport);break;case Keys.PageDown:ScrollBy(viewport);break;case Keys.Home:Value=0;break;case Keys.End:Value=maximum;break;default:return;}e.Handled=true;e.SuppressKeyPress=true;}
         protected override void OnGotFocus(EventArgs e){base.OnGotFocus(e);Invalidate();}

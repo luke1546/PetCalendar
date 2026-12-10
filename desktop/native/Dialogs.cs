@@ -241,7 +241,7 @@ namespace PetCalendarDesktop {
         public DdayDialog(CalendarView view):base(view,"D-day 일정 선택","중요한 날을 골라주세요"){
             Body.Add(Css.Hint("달력에 등록된 일정 중 하나를 골라주세요. 선택한 일정의 시작일을 기준으로 D-day가 표시됩니다."));
             var si=new SearchItem(SearchBox){Top=16,Bottom=12};Body.Add(si);
-            list=new ChoiceList(view);Body.Add(new ListItem(list));
+            list=new ChoiceList(view){AccessibleName="D-day 후보 일정"};Body.Add(new ListItem(list));
             Footer(new Control[]{clear},new Control[]{open});
             clear.Click+=delegate{View.ClearDday(this);};open.Click+=delegate{View.OpenDdayEvent(this);};
             SearchBox.Box.TextChanged+=delegate{View.limits["dday"]=CalendarView.pageSizes["dday"];list.Offset=0;Refresh2();};
@@ -258,18 +258,19 @@ namespace PetCalendarDesktop {
         }
     }
     public sealed class ChoiceList : Control {
-        readonly CalendarView view;public string Query="";List<Occurrence> rows=new List<Occurrence>();public int Offset;int hover=-1;bool hoverMore;readonly ScrollModel scroll=new ScrollModel();
+        readonly CalendarView view;public string Query="";List<Occurrence> rows=new List<Occurrence>();public int Offset;int hover=-1;bool hoverMore;int keyIndex=-1;readonly ScrollModel scroll=new ScrollModel();
         public ChoiceList(CalendarView owner){view=owner;SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw|ControlStyles.Selectable,true);TabStop=true;}
         float Sc{get{return DeviceDpi/96f;}}
         public int ViewHeight(){return view.ViewportScreen().Height;}
         public void Rebuild(){
             string q=Query.Trim().ToLower(Rules.Korean),today=Rules.Key(DateTime.Today);var target=view.deadlineTarget;
-            rows=view.state.events.Where(e=>q.Length==0||(e.title+" "+e.note).ToLower(Rules.Korean).Contains(q)).Select(e=>Rules.DdayOccurrence(e,view.selected)).ToList();
+            rows=view.state.events.Where(e=>q.Length==0||(e.title+" "+e.note).ToLower(Rules.Korean).Contains(q)).Select(e=>Rules.DdayOccurrence(e,today)).ToList();
             rows.Sort((a,b)=>{
                 int c=(target!=null&&b.@event.id==target.@event.id).CompareTo(target!=null&&a.@event.id==target.@event.id);if(c!=0)return c;
                 bool pa=String.CompareOrdinal(a.startDate,today)<0,pb=String.CompareOrdinal(b.startDate,today)<0;c=pa.CompareTo(pb);if(c!=0)return c;
                 c=pa?String.CompareOrdinal(b.startDate,a.startDate):String.CompareOrdinal(a.startDate,b.startDate);if(c!=0)return Math.Sign(c);
                 return IntlKoreanComparer.Instance.Compare(a.@event.title,b.@event.title);});
+            keyIndex=rows.Count==0?-1:Math.Min(keyIndex,rows.Count-1);
             Invalidate();
         }
         int TextWidth(int width){float s=Sc;return width-(int)Math.Round((8+24+20+12+12)*s)-Ui.Width("D−999",Ui.Font(s,13,700))-(int)(12*s);}
@@ -284,6 +285,7 @@ namespace PetCalendarDesktop {
             foreach(var o in rows.Take(view.limits["dday"])){
                 int h=RowHeight(o,width);var r=new RectangleF(4*s,y,width-8*s,h);bool chosen=target!=null&&target.@event.id==o.@event.id&&target.startDate==o.startDate;
                 Ui.Box(g,r,8*s,chosen?Ui.C("#ffedf2"):i==hover?Ui.C(CalendarView.CategoryLight(o.@event.category)):Ui.C("#fffaf1"),chosen?Ui.C("#be6d83"):Ui.C("#e3d5bd"),s);
+                if(i==keyIndex&&Focused&&ShowFocusCues){var ring=r;ring.Inflate(-1*s,-1*s);using(var pen=new Pen(DesktopTheme.Orange,2*s))using(var p=Ui.Round(ring,7*s))g.DrawPath(pen,p);}
                 int x=(int)(r.X+13*s);var flagBox=new RectangleF(x+1*s,r.Y+(h-18*s)/2,18*s,18*s);
                 if(chosen)Ui.Text(g,"✓",Ui.Font(s,13,800,"✓"),Rectangle.Round(new RectangleF(x,r.Y,20*s,h)),Ui.C("#b84d6e"),TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);else Ui.Icon(g,"flag",flagBox,Ui.C("#af8f70"));
                 x+=(int)(32*s);string dday=Rules.Dday(o.startDate,today);var df=Ui.Font(s,13,700,null,dday);int dw=Ui.Width(dday,df);Ui.Text(g,dday,df,new Rectangle((int)(r.Right-13*s-dw),(int)r.Y,dw+2,h),Ui.C("#9e4f68"),TextFormatFlags.VerticalCenter);
@@ -295,10 +297,26 @@ namespace PetCalendarDesktop {
             Ui.ScrollBar(g,scroll,s);
         }
         int At(Point p,out bool more){float s=Sc;more=false;int width=scroll.Visible?Width-(int)(12*s):Width;int y=(int)(4*s)-Offset;int i=0;foreach(var o in rows.Take(view.limits["dday"])){int h=RowHeight(o,width);if(p.Y>=y&&p.Y<y+h&&p.X<width)return i;y+=h+(int)(7*s);i++;}if(rows.Count>view.limits["dday"]&&p.Y>=y&&p.Y<y+Ui.Font(s,12,400).GetHeight()+22*s)more=true;return -1;}
+        void ShowMore(){view.limits["dday"]+=CalendarView.pageSizes["dday"];Invalidate();var form=FindForm() as DialogForm;if(form!=null)form.Relayout();}
+        // Keyboard: the highlighted row moves with Up/Down (scrolled into view), and Enter chooses it like a click.
+        int RowTop(int index,int width){int y=(int)(4*Sc);for(int i=0;i<index;i++)y+=RowHeight(rows[i],width)+(int)(7*Sc);return y;}
+        void MoveKey(int index){keyIndex=index;int width=scroll.Visible?Width-(int)(12*Sc):Width;int top=RowTop(index,width)-Offset;int bottom=top+RowHeight(rows[index],width);if(top<0)Offset+=top;else if(bottom>Height)Offset+=bottom-Height;Invalidate();}
+        // A row is shown while any part of it is inside the list; the highlight ring is drawn under the same rule.
+        bool RowShown(int index){int width=scroll.Visible?Width-(int)(12*Sc):Width;int top=RowTop(index,width)-Offset;return top+RowHeight(rows[index],width)>0&&top<Height;}
+        protected override bool IsInputKey(Keys k){return k==Keys.Up||k==Keys.Down||k==Keys.Enter||base.IsInputKey(k);}
+        protected override void OnKeyDown(KeyEventArgs e){
+            base.OnKeyDown(e);int visible=Math.Min(rows.Count,view.limits["dday"]);
+            if(e.KeyCode==Keys.Up&&keyIndex>0){MoveKey(keyIndex-1);e.Handled=true;}
+            else if(e.KeyCode==Keys.Down&&keyIndex<rows.Count-1){if(keyIndex+1>=visible)ShowMore();MoveKey(keyIndex+1);e.Handled=true;}
+            else if(e.KeyCode==Keys.Enter&&keyIndex>=0&&keyIndex<visible&&RowShown(keyIndex)){var o=rows[keyIndex];view.ChooseDday(o.@event.id,o.startDate,false);e.Handled=e.SuppressKeyPress=true;}
+        }
+        protected override void OnGotFocus(EventArgs e){if(keyIndex<0&&rows.Count>0)keyIndex=0;Invalidate();base.OnGotFocus(e);}
+        protected override void OnLostFocus(EventArgs e){Invalidate();base.OnLostFocus(e);}
         protected override void OnMouseMove(MouseEventArgs e){bool more;int i=At(e.Location,out more);if(i!=hover||more!=hoverMore){hover=i;hoverMore=more;Invalidate();}Cursor=i>=0||more?Cursors.Hand:Cursors.Default;}
         protected override void OnMouseLeave(EventArgs e){hover=-1;hoverMore=false;Invalidate();}
-        protected override void OnMouseUp(MouseEventArgs e){bool more;int i=At(e.Location,out more);if(more){view.limits["dday"]+=CalendarView.pageSizes["dday"];Invalidate();var form=FindForm() as DialogForm;if(form!=null)form.Relayout();return;}if(i>=0){var o=rows[i];view.ChooseDday(o.@event.id,o.startDate,false);}}
-        protected override void OnMouseWheel(MouseEventArgs e){scroll.Offset=Offset;scroll.Wheel(e.Delta,Sc,()=>{Offset=scroll.Offset;Invalidate();});var h=e as HandledMouseEventArgs;if(h!=null)h.Handled=true;}
+        protected override void OnMouseUp(MouseEventArgs e){if(e.Button!=MouseButtons.Left)return;bool more;int i=At(e.Location,out more);if(more){ShowMore();return;}if(i>=0){var o=rows[i];view.ChooseDday(o.@event.id,o.startDate,false);}}
+        // A wheel scroll that carries the highlighted row out of view clears the highlight, so no hidden row stays selected.
+        protected override void OnMouseWheel(MouseEventArgs e){scroll.Offset=Offset;scroll.Wheel(e.Delta,Sc,()=>{Offset=scroll.Offset;if(keyIndex>=0&&!RowShown(keyIndex))keyIndex=-1;Invalidate();});var h=e as HandledMouseEventArgs;if(h!=null)h.Handled=true;}
     }
     // ---------------- Day list ("+N개 더 보기") ----------------
     // Every schedule of one date in a popup, like the event editor: tick to complete,
@@ -337,16 +355,20 @@ namespace PetCalendarDesktop {
     }
     // Schedules of the next seven days, grouped by date (opened from the "오늘의 일정" card or W).
     public sealed class UpcomingDialog : DialogForm {
-        readonly DayList list;readonly Btn add=new Btn(BtnKind.Primary,"일정 추가","plus");
-        public UpcomingDialog(CalendarView view):base(view,"다가오는 7일","한눈에 보기"){
-            WidthCss=480;string today=Rules.Key(DateTime.Today);
-            list=new DayList(view,Enumerable.Range(0,7).Select(i=>Rules.AddDays(today,i)).ToArray());Body.Add(new DayListDialog.DayListItem(list){Top=4});
-            Footer(new Control[0],new Control[]{add});add.Click+=delegate{View.OpenEvent(null,View.selected,false);};
+        readonly DayList list;readonly Func<string> todayKey;readonly Btn add=new Btn(BtnKind.Primary,"일정 추가","plus");
+        public UpcomingDialog(CalendarView view):this(view,()=>Rules.Key(DateTime.Today)){}
+        // todayKey is read again whenever the window refreshes, so a window left open past midnight moves to the new today.
+        internal UpcomingDialog(CalendarView view,Func<string> today):base(view,"다가오는 7일","한눈에 보기"){
+            WidthCss=480;todayKey=today;
+            list=new DayList(view,DatesFrom(today));Body.Add(new DayListDialog.DayListItem(list){Top=4});
+            // The new schedule goes on the selected date only when the list shows it; otherwise on today, so it always lands inside the list.
+            Footer(new Control[0],new Control[]{add});add.Click+=delegate{string[] shown=DatesFrom(todayKey);string day=View.selected;View.OpenEvent(null,shown.Contains(day)?day:shown[0],false);};
         }
-        public override void StateChanged(){list.Rebuild();if(IsHandleCreated)Relayout();}
+        static string[] DatesFrom(Func<string> today){string start=today();return Enumerable.Range(0,7).Select(i=>Rules.AddDays(start,i)).ToArray();}
+        public override void StateChanged(){list.SetDates(DatesFrom(todayKey));if(IsHandleCreated)Relayout();}
     }
     public sealed class DayList : Control {
-        readonly CalendarView view;readonly string[] keys;List<Occurrence> rows=new List<Occurrence>();List<string> days=new List<string>();int Offset;int hover=-1;bool hoverCheck;readonly ScrollModel scroll=new ScrollModel();
+        readonly CalendarView view;string[] keys;List<Occurrence> rows=new List<Occurrence>();List<string> days=new List<string>();int Offset;int hover=-1;bool hoverCheck;readonly ScrollModel scroll=new ScrollModel();
         public DayList(CalendarView owner,string date):this(owner,new[]{date}){}
         // Overdue list: rows come from a function, each row offers "오늘로".
         readonly Func<List<Occurrence>> source;readonly Action<Occurrence> moveToday;readonly string emptyText;bool hoverMove;
@@ -354,6 +376,8 @@ namespace PetCalendarDesktop {
         public DayList(CalendarView owner,string[] dates){view=owner;keys=dates;SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw|ControlStyles.Selectable,true);TabStop=true;Rebuild();}
         float Sc{get{return DeviceDpi/96f;}}
         public int ViewHeight(){return view.ViewportScreen().Height;}
+        // Shows other dates (the upcoming list moves to the new today at midnight).
+        internal void SetDates(string[] dates){keys=dates;Rebuild();}
         public void Rebuild(){
             rows=new List<Occurrence>();days=new List<string>();
             if(source!=null){foreach(var o in source()){rows.Add(o);days.Add(o.startDate);}Invalidate();return;}

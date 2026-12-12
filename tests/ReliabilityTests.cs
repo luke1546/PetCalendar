@@ -26,9 +26,40 @@ namespace PetCalendarDesktop {
 
         [STAThread] static int Main(string[] args){
             try{
-                Dday();UpcomingAddDate();UpcomingFollowsMidnight();OverdueRepeatToToday();Ics();IcsDuplicates();IcsRepeatDates();LeapDayIcs();DateTyping();TimeTyping();TaskShortcuts();TaskRowsReuse();ToolbarLayout();DayHeaderLayout();WeekYear();DayCellAccessibility();TaskCheckAccessibility();MonthChipClicks();PetShutdownAndFocusDrag();SilentPet();ReleaseVersionRedirect();ReleaseInstallerHash();ReleaseDownloadProgress();Backups();BackupFolderChange();BackupQueuedAfterFolderChange();WidgetBackupBounds();WheelSteps();PopupWheels();KeyboardTimePicker();StickyNoteSaveRetry();StickyNoteBounds();Task.Run(()=>AlarmCatchUp()).Wait();Task.Run(()=>Saves()).Wait();
+                ToastLifetime();Dday();UpcomingAddDate();UpcomingFollowsMidnight();OverdueRepeatToToday();Ics();IcsDuplicates();IcsRepeatDates();LeapDayIcs();DateTyping();TimeTyping();TaskShortcuts();TaskRowsReuse();ToolbarLayout();DayHeaderLayout();WeekYear();DayCellAccessibility();TaskCheckAccessibility();MonthChipClicks();PetShutdownAndFocusDrag();SilentPet();ReleaseVersionRedirect();ReleaseInstallerHash();ReleaseDownloadProgress();Backups();BackupFolderChange();BackupQueuedAfterFolderChange();WidgetBackupBounds();WheelSteps();PopupWheels();KeyboardTimePicker();StickyNoteSaveRetry();StickyNoteBounds();Task.Run(()=>AlarmCatchUp()).Wait();Task.Run(()=>Saves()).Wait();
                 Console.WriteLine(count+" reliability checks passed");return 0;
             }catch(Exception error){Console.WriteLine("FAIL "+(error is AggregateException?error.InnerException.Message:error.Message));return 1;}
+        }
+
+        static void ToastLifetime(){
+            string dir=Temp();
+            try{
+                using(var form=new Form{ClientSize=new Size(1280,800)}){
+                    var view=new CalendarView(null,new StateStore(dir),new UiPrefs(dir,true)){Dock=DockStyle.Fill};
+                    form.Controls.Add(view);
+                    var expired=Toasts.Show("Expires while hidden","","info",1);
+                    Check(!expired.IsHandleCreated,"a toast queued while the calendar is hidden has no window handle");
+                    var wait=System.Diagnostics.Stopwatch.StartNew();
+                    while(!expired.IsDisposed&&wait.ElapsedMilliseconds<3000){
+                        Application.DoEvents();
+                        System.Threading.Thread.Sleep(10);
+                    }
+                    Check(expired.IsDisposed,"a toast can expire before the calendar is shown");
+
+                    var undone=Toasts.Show("Undo while hidden","","info",60000);
+                    undone.Entry=new object();
+                    Toasts.CloseFor(undone.Entry);
+                    var pending=Toasts.Show("Still current","","info",60000);
+                    form.Show();
+                    Toasts.SetVisible(true);
+                    Check(undone.IsDisposed&&pending.Visible&&Toasts.Count==1,"showing the calendar displays only the current toast");
+                    Toasts.SetVisible(false);
+                    Toasts.SetVisible(true);
+                    Check(pending.Visible,"a current toast is shown again after being hidden");
+                    pending.Dispose();
+                    Check(Toasts.Count==0,"disposing a displayed toast removes it from the stack");
+                }
+            }finally{Directory.Delete(dir,true);}
         }
 
         static void Dday(){

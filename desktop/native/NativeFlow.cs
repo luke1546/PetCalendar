@@ -371,19 +371,30 @@ namespace PetCalendarDesktop {
         static readonly List<ToastWindow> active=new List<ToastWindow>();static CalendarView view;
         public static void Attach(CalendarView owner){view=owner;}
         public static ToastWindow Show(string title,string detail,string kind,int duration,string action=null,Func<Task<bool>> onAction=null,string restored=null){
-            if(view==null||view.IsDisposed)return null;
-            var toast=new ToastWindow(title,detail,kind,action,onAction,restored);active.Add(toast);toast.FormClosed+=delegate{active.Remove(toast);Layout();};
-            Layout();if(view.FindForm().Visible)toast.Show(view.FindForm());var timer=new Timer{Interval=duration};toast.Timer=timer;timer.Tick+=delegate{timer.Stop();timer.Dispose();toast.Close();};timer.Start();
+            if(view==null||view.IsDisposed||view.Disposing)return null;
+            var owner=view.FindForm();
+            if(owner==null||owner.IsDisposed||owner.Disposing)return null;
+            var timer=new Timer{Interval=duration};
+            var toast=new ToastWindow(title,detail,kind,action,onAction,restored);
+            // Close disposes a toast with no window handle without raising FormClosed.
+            toast.Disposed+=delegate{timer.Dispose();active.Remove(toast);Layout();};
+            timer.Tick+=delegate{toast.Close();};
+            active.Add(toast);
+            Layout();
+            if(!toast.IsDisposed&&owner.Visible)toast.Show(owner);
+            if(!toast.IsDisposed)timer.Start();
             return toast;
         }
         // Undoing a change by keyboard retires the toast that offered to undo it.
-        public static void CloseFor(object entry){foreach(var t in active.ToArray())if(t.Entry!=null&&t.Entry==entry&&!t.IsDisposed){if(t.Timer!=null)t.Timer.Dispose();t.Close();}}
+        public static void CloseFor(object entry){foreach(var t in active.ToArray())if(t.Entry!=null&&t.Entry==entry&&!t.IsDisposed&&!t.Disposing)t.Close();}
         public static void Layout(){
-            if(view==null||view.IsDisposed)return;float s=view.DeviceDpi/96f;var area=view.ViewportScreen();int bottom=area.Bottom-(int)Math.Round(22*s),right=area.Right-(int)Math.Round(20*s);
-            int width=active.Select(t=>t.PreferredWidth(area.Width-(int)(40*s))).DefaultIfEmpty(0).Max();
-            for(int i=active.Count-1;i>=0;i--){var t=active[i];int h=t.PreferredHeight(width);bottom-=h;t.Bounds=new Rectangle(right-width,bottom,width+(int)Math.Ceiling(2*s),h+(int)Math.Ceiling(2*s));t.Invalidate();bottom-=(int)Math.Round(9*s);}
+            if(view==null||view.IsDisposed||view.Disposing||active.Count==0)return;
+            float s=view.DeviceDpi/96f;var area=view.ViewportScreen();int bottom=area.Bottom-(int)Math.Round(22*s),right=area.Right-(int)Math.Round(20*s);
+            var toasts=active.Where(t=>!t.IsDisposed&&!t.Disposing).ToArray();
+            int width=toasts.Select(t=>t.PreferredWidth(area.Width-(int)(40*s))).DefaultIfEmpty(0).Max();
+            for(int i=toasts.Length-1;i>=0;i--){var t=toasts[i];if(t.IsDisposed||t.Disposing)continue;int h=t.PreferredHeight(width);bottom-=h;t.Bounds=new Rectangle(right-width,bottom,width+(int)Math.Ceiling(2*s),h+(int)Math.Ceiling(2*s));t.Invalidate();bottom-=(int)Math.Round(9*s);}
         }
-        public static void Raise(){if(view==null)return;var owner=DialogForm.Open.Count>0?(Form)DialogForm.Open[DialogForm.Open.Count-1]:view.FindForm();foreach(var t in active.ToArray()){if(t.IsDisposed)continue;Reown(t,owner);if(t.Visible&&t.IsHandleCreated)SetWindowPos(t.Handle,IntPtr.Zero,0,0,0,0,0x0013);}}
+        public static void Raise(){if(view==null)return;var owner=DialogForm.Open.Count>0?(Form)DialogForm.Open[DialogForm.Open.Count-1]:view.FindForm();foreach(var t in active.ToArray()){if(t.IsDisposed||t.Disposing)continue;Reown(t,owner);if(t.Visible&&t.IsHandleCreated)SetWindowPos(t.Handle,IntPtr.Zero,0,0,0,0,0x0013);}}
         // Form.BringToFront also activates the toast, which took the keyboard from a dialog that
         // had just opened (Esc and typing went nowhere); raise it without activating (SWP_NOMOVE|NOSIZE|NOACTIVATE).
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window,IntPtr after,int x,int y,int cx,int cy,uint flags);
@@ -391,11 +402,20 @@ namespace PetCalendarDesktop {
         // chain (toast → dialog → backdrop → main window) as a "circular reference", so a toast
         // is detached first. Without this, closing a dialog while a toast was up crashed the app.
         static void Reown(Form t,Form owner){if(t.Owner==owner)return;t.Owner=null;t.Owner=owner;}
-        public static void SetVisible(bool visible){foreach(var t in active.ToArray()){if(visible){if(!t.Visible){t.Owner=null;t.Show(view.FindForm());}}else t.Hide();}Layout();}
+        public static void SetVisible(bool visible){
+            var owner=visible&&view!=null?view.FindForm():null;
+            if(visible&&(owner==null||owner.IsDisposed||owner.Disposing))return;
+            foreach(var t in active.ToArray()){
+                if(t.IsDisposed||t.Disposing)continue;
+                if(!visible)t.Hide();
+                else if(!t.Visible){t.Owner=null;t.Show(owner);}
+            }
+            Layout();
+        }
         public static int Count{get{return active.Count;}}
     }
     public sealed class ToastWindow : Form {
-        readonly string title,detail,kind,action,restored;readonly Func<Task<bool>> onAction;public Timer Timer;public object Entry;bool hoverAction,hoverClose,busy;
+        readonly string title,detail,kind,action,restored;readonly Func<Task<bool>> onAction;public object Entry;bool hoverAction,hoverClose,busy;
         public ToastWindow(string title,string detail,string kind,string action,Func<Task<bool>> onAction,string restored){
             this.title=title;this.detail=detail??"";this.kind=kind;this.action=action;this.onAction=onAction;this.restored=restored;
             FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;StartPosition=FormStartPosition.Manual;DoubleBuffered=true;AutoScaleMode=AutoScaleMode.None;
@@ -435,11 +455,11 @@ namespace PetCalendarDesktop {
         protected override void OnMouseMove(MouseEventArgs e){base.OnMouseMove(e);bool h=Grown(ActionRect).Contains(e.Location),c=Grown(CloseRect).Contains(e.Location);if(h!=hoverAction||c!=hoverClose){hoverAction=h;hoverClose=c;Cursor=h||c?Cursors.Hand:Cursors.Default;Invalidate();}}
         protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hoverAction=hoverClose=false;Invalidate();}
         protected override async void OnMouseClick(MouseEventArgs e){
-            base.OnMouseClick(e);if(Grown(CloseRect).Contains(e.Location)){if(Timer!=null)Timer.Dispose();Close();return;}if(!Grown(ActionRect).Contains(e.Location)||busy)return;
+            base.OnMouseClick(e);if(Grown(CloseRect).Contains(e.Location)){Close();return;}if(!Grown(ActionRect).Contains(e.Location)||busy)return;
             if(onAction==null){Close();return;}
             busy=true;Invalidate();bool ok=false;try{ok=await onAction();}catch{}
             if(IsDisposed)return;busy=false;Invalidate();
-            if(ok){if(Timer!=null)Timer.Dispose();Close();Toasts.Show(restored??"삭제를 되돌렸어요",detail,"info",6000);}
+            if(ok){Close();Toasts.Show(restored??"삭제를 되돌렸어요",detail,"info",6000);}
         }
     }
 }

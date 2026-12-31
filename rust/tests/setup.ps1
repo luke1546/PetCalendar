@@ -1,8 +1,8 @@
 ﻿<#
-Installs 4.1.8, lets it be updated to this version, goes back, and removes it: with the QA names, a data
-folder of its own and never the calendar in use. For a moment "펫 캘린더 QA" shortcuts are on the desktop.
+Installs an older version (4.x or 5.x), lets it be updated to this version, goes back, and removes it:
+with the QA names, a data folder of its own and never the calendar in use. For a moment "펫 캘린더 QA" shortcuts are on the desktop.
 
-  .\rust\tests\setup.ps1 -Old <4.x QA installer> -New <dist\rust\qa\PetCalendar-QA-Setup-5.0.0.exe>
+  .\rust\tests\setup.ps1 -Old <older QA installer> -New <dist\rust\qa\PetCalendar-QA-Setup-<version>.exe>
 #>
 param([Parameter(Mandatory=$true)][string]$Old,[Parameter(Mandatory=$true)][string]$New)
 $ErrorActionPreference='Stop'
@@ -24,17 +24,17 @@ $calendar=Join-Path $data 'calendar.json'
 [IO.File]::WriteAllText((Join-Path $data 'ui-state.json'),'{"quickTourDone":true,"hotkeyMoved":true}',$utf8)
 [IO.File]::WriteAllText((Join-Path $data 'pets.json'),'{"enabled":false,"allowEmpty":true,"pets":[]}',$utf8)
 try{
-  Check ((Invoke-Setup $Old "/S /DATA=$data /D=$app") -eq 0) '4.x installs'
+  $before=(Get-Item $Old).VersionInfo.FileVersion -replace '\.0$'
+  Check ((Invoke-Setup $Old "/S /DATA=$data /D=$app") -eq 0) "$before installs"
   $info=Get-ItemProperty $key
-  Check ($info.InstallLocation -eq $app -and $info.DataDir -eq $data) 'it is registered'
-  $before=$info.DisplayVersion
+  Check ($info.DisplayVersion -eq $before -and $info.InstallLocation -eq $app -and $info.DataDir -eq $data) 'it is registered'
   Start-Process $exe -ArgumentList '--data-dir',"`"$data`""
-  Check (Wait-For 'calendar.json' {Test-Path $calendar}) '4.x runs and writes its records'
+  Check (Wait-For 'calendar.json' {Test-Path $calendar}) "$before runs and writes its records"
   Start-Sleep -Milliseconds 800
   $records=[IO.File]::ReadAllText($calendar)
 
   # What the button 지금 업데이트 of 4.1.4 and later does, while the calendar is open.
-  Check ((Invoke-Setup $New '/S /UPDATE=1') -eq 0) 'the update installs over the running 4.x'
+  Check ((Invoke-Setup $New '/S /UPDATE=1') -eq 0) 'the update installs over the running calendar'
   $info=Get-ItemProperty $key
   Check ($info.DisplayVersion -ne $before -and (Get-Item $exe).VersionInfo.FileVersion -eq "$($info.DisplayVersion).0") "it is now $($info.DisplayVersion)"
   Check (Wait-For 'the calendar' {@(Get-Running).Count -ge 1}) 'the new calendar opens by itself'
@@ -45,9 +45,9 @@ try{
   Check ((Invoke-Setup $New '/S /UPDATE=1') -eq 1) 'the same version is not an update'
 
   Stop-Calendar
-  Check ((Invoke-Setup $Old "/S /DATA=$data /D=$app") -eq 0 -and (Get-ItemProperty $key).DisplayVersion -eq $before) 'going back to 4.x installs'
+  Check ((Invoke-Setup $Old "/S /DATA=$data /D=$app") -eq 0 -and (Get-ItemProperty $key).DisplayVersion -eq $before) "going back to $before installs"
   Start-Process $exe -ArgumentList '--data-dir',"`"$data`""
-  Check (Wait-For 'the calendar' {@(Get-Running).Count -ge 1}) '4.x runs again'
+  Check (Wait-For 'the calendar' {@(Get-Running).Count -ge 1}) "$before runs again"
   Start-Sleep -Milliseconds 1500
   Check (@(Get-Running).Count -ge 1) 'it stays open'
   Check ([IO.File]::ReadAllText($calendar) -eq $records) 'with the same records'

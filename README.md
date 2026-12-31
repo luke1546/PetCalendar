@@ -4,7 +4,7 @@
 
 5.0.0부터 프로그램 전체를 Rust로 다시 만들었습니다. .NET이나 웹 엔진 없이 실행 파일 하나로 가볍고 빠르게 열립니다. 4.x에서 업데이트해도 일정·할 일·설정·펫이 그대로 이어집니다.
 
-[최신 설치 파일 다운로드](https://github.com/luke1546/PetCalendar/releases/latest) · **v5.0.0**
+[최신 설치 파일 다운로드](https://github.com/luke1546/PetCalendar/releases/latest) · **v5.0.1**
 
 설치 없이 쓰고 싶다면 릴리스의 `PetCalendar-Portable-<버전>.exe` 하나만 받아 실행하세요. 일정은 설치판과 같은 위치에 저장됩니다.
 
@@ -115,11 +115,10 @@ cargo build --profile quick
 .\rust\installer\build.ps1 -Kind official
 ```
 
-테스트는 `rust` 폴더에서 실행합니다. 화면 테스트에는 Node.js가 필요하며, 먼저 앱을 빌드해야 합니다.
+전체 검사는 한 번에 실행합니다. Node.js와 NSIS가 필요하고, 검사하는 동안 캘린더 창이 잠깐 열렸다 닫힙니다.
 
 ```powershell
-cargo test --profile quick
-node --test tests/ui/access.test.mjs tests/ui/drag.test.mjs tests/ui/reliability.test.mjs tests/ui/windows.test.mjs
+.\rust\tests\all.ps1
 ```
 
 ## 구성
@@ -131,7 +130,7 @@ node --test tests/ui/access.test.mjs tests/ui/drag.test.mjs tests/ui/reliability
 - `rust/tests/` — 화면과 설치·업데이트 검증
 - `desktop/` — 4.x(.NET) 소스. `pets.zip`(동물 이미지), `emoji.zip`(컬러 이모지), `fonts.zip`(글꼴), `ui/holidays.json`(공휴일 자료)은 5.x에도 들어갑니다.
 - `tests/` — 4.x 검증과, 4.x와 5.x의 계산 결과·성능 비교
-- `tools/` — 공휴일 자료와 동물 이미지 팩을 만드는 스크립트
+- `tools/` — 릴리즈 스크립트, 공휴일 자료와 동물 이미지 팩을 만드는 스크립트
 - `docs/screenshots/` — 샘플 데이터로 촬영한 화면
 
 동물 에셋은 제작자의 `token-usage-main` 프로젝트에서 가져왔습니다. 컬러 이모지는 Twemoji를 사용하며, 출처와 라이선스는 [EMOJI-LICENSE.md](desktop/EMOJI-LICENSE.md)를 참고하세요. 함께 들어 있는 글꼴 중 주아는 SIL Open Font License 1.1을, Sandoll 초록우산어린이는 초록우산 어린이재단·산돌의 무료 재배포 조건을 따릅니다. 자세한 내용은 [FONT-LICENSE.md](desktop/FONT-LICENSE.md)에 정리했습니다.

@@ -255,20 +255,25 @@ impl Paper {
             (edge(|p| p.1, -1e9, f32::max) + reach).ceil() as i32,
         ];
         let last = line.angles.len() - 1;
-        self.warp(from, area, |x, y| {
+        // How far a point is from one piece, squared, and where along it. The first and the last go on forever.
+        let near = |i: usize, x: f32, y: f32| {
+            let (a, b) = (new.points[i], new.points[i + 1]);
+            let d = (b.0 - a.0, b.1 - a.1);
+            let mut t = ((x - a.0) * d.0 + (y - a.1) * d.1) / (line.step * line.step);
+            if i > 0 {
+                t = t.max(0.0);
+            }
+            if i < last {
+                t = t.min(1.0);
+            }
+            ((a.0 + d.0 * t - x).powi(2) + (a.1 + d.1 * t - y).powi(2), t)
+        };
+        let source = |x: f32, y: f32, pieces: &[(usize, f32)]| {
             let (mut best, mut part, mut along) = (1e9, 0, 0.0);
-            for (i, pair) in new.points.windows(2).enumerate() {
-                let (a, d) = (pair[0], (pair[1].0 - pair[0].0, pair[1].1 - pair[0].1));
-                let mut t = ((x - a.0) * d.0 + (y - a.1) * d.1) / (line.step * line.step);
-                if i > 0 {
-                    t = t.max(0.0);
-                }
-                if i < last {
-                    t = t.min(1.0);
-                }
-                let far = (a.0 + d.0 * t - x).powi(2) + (a.1 + d.1 * t - y).powi(2);
+            for (i, _) in pieces {
+                let (far, t) = near(*i, x, y);
                 if far < best {
-                    (best, part, along) = (far, i, t);
+                    (best, part, along) = (far, *i, t);
                 }
             }
             if best > reach * reach || along < -reach / line.step || along > 1.0 + reach / line.step {
@@ -282,7 +287,26 @@ impl Paper {
             let beside = -(x - nx) * sin + (y - ny) * cos;
             let ((ox, oy), (sin, cos)) = place(&old);
             (ox - sin * beside, oy + cos * beside)
-        });
+        };
+        // Square by square, looking only at the pieces that can be the nearest somewhere in it.
+        const SIDE: i32 = 8;
+        let half = SIDE as f32 / 2.0;
+        let corner = half * 1.42 + 0.1;
+        let mut pieces: Vec<(usize, f32)> = Vec::with_capacity(last + 1);
+        for top in (area[1]..area[3]).step_by(SIDE as usize) {
+            for left in (area[0]..area[2]).step_by(SIDE as usize) {
+                let (x, y) = (left as f32 + half, top as f32 + half);
+                pieces.clear();
+                pieces.extend((0..=last).map(|i| (i, near(i, x, y).0.sqrt())));
+                let nearest = pieces.iter().fold(f32::MAX, |n, p| n.min(p.1));
+                if nearest > reach + corner {
+                    continue;
+                }
+                pieces.retain(|p| p.1 <= nearest + 2.0 * corner);
+                let square = [left, top, (left + SIDE).min(area[2]), (top + SIDE).min(area[3])];
+                self.warp(from, square, |x, y| source(x, y, &pieces));
+            }
+        }
     }
     /// An oval, with a line around it of some color and width. `color` gets the place in it, from -1 to 1.
     fn blob(&mut self, at: Point, r: Point, line: Option<(Rgb, f32)>, turn: f32, show: f32, color: impl Fn(f32, f32) -> Rgb) {

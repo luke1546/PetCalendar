@@ -1,5 +1,5 @@
 <#
-One command for every automated check of the app in this repository:
+One command for every automated check of 4.x (desktop/). For 5.x: rust\tests\all.ps1.
 
   .\tools\test.ps1                         # build to a temp folder, then run everything
   .\tools\test.ps1 -AppDirectory dist\app  # test an existing build
@@ -7,7 +7,7 @@ One command for every automated check of the app in this repository:
 
 It runs the node tests (JS model, C#/JS parity, native app over --automation) and the
 PowerShell test programs against the same PetCalendar.exe, prints one line per suite and
-exits 1 if anything failed. tools/release.ps1 runs exactly this before committing.
+exits 1 if anything failed.
 
 The list below is the whole suite. A test file that is not listed here is not part of it.
 #>

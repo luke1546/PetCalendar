@@ -39,12 +39,14 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use world::World;
 
+/// For the cats in one frame. The rest of the time is for the mouse and everything else.
+const DRAWING: Duration = Duration::from_millis(9);
 /// Between two snacks.
 const DIGESTION: i64 = 10 * 60_000;
 const TALKATIVE: [&str; 6] =
@@ -489,7 +491,6 @@ impl Pets {
         }
     }
     fn frame(&mut self) {
-        self.clock.arrived();
         let now = self.now();
         let dt = (now - self.last_frame).clamp(0.0, 0.25);
         self.last_frame = now;
@@ -520,9 +521,7 @@ impl Pets {
         if now >= self.next_speech {
             self.next_speech = now + self.talk() as f64 / 1000.0;
         }
-        for pet in &mut self.list {
-            pet.draw(&mut self.art);
-        }
+        self.draw_pets(now);
         self.art.make(|key, sprites| {
             host::run_across(move || {
                 with(|p| {
@@ -556,6 +555,20 @@ impl Pets {
             gap = gap.min(30_000);
         }
         self.clock.pace(gap);
+    }
+    /// Draws those that look different by now. With a crowd of cats not all get their turn in every
+    /// frame: first the one in the hand, then those that waited longest.
+    fn draw_pets(&mut self, now: f64) {
+        let mut turns: Vec<&mut Pet> = self.list.iter_mut().filter(|p| p.due(now)).collect();
+        turns.sort_by(|a, b| b.dragging().cmp(&a.dragging()).then(a.drawn_at.total_cmp(&b.drawn_at)));
+        let start = Instant::now();
+        for pet in turns {
+            if pet.lively() && !pet.dragging() && start.elapsed() > DRAWING {
+                continue;
+            }
+            pet.draw(&mut self.art);
+            pet.drawn_at = now;
+        }
     }
     /// Keeps everything above other windows that want to be on top, in a fixed order.
     fn raise(&mut self) {
@@ -687,7 +700,10 @@ const WM_LEAVE: u32 = windows::Win32::UI::Controls::WM_MOUSELEAVE;
 /// Messages of all these windows.
 extern "system" fn event(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
-        WM_FRAME => drop(with(Pets::frame)),
+        WM_FRAME => drop(with(|p| {
+            p.frame();
+            p.clock.done();
+        })),
         // Clicking never takes the keyboard from the program in use.
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEMOVE | WM_LEAVE | WM_CAPTURECHANGED | WM_CLOSE => {

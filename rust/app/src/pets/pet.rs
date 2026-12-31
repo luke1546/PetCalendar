@@ -57,6 +57,8 @@ pub struct Pet {
     sprites: Option<Arc<Sprites>>,
     picture: Option<Picture>,
     drawn: Option<(usize, i32, i32)>,
+    /// When the picture of the cat was made; it is as good as new for a while.
+    pub drawn_at: f64,
     tag: Option<Tag>,
     press: Option<Press>,
     samples: Vec<((i32, i32), f64)>,
@@ -87,6 +89,7 @@ impl Pet {
             sprites: None,
             picture: None,
             drawn: None,
+            drawn_at: f64::NEG_INFINITY,
             tag: None,
             press: None,
             samples: Vec::new(),
@@ -112,7 +115,7 @@ impl Pet {
     pub fn level(&self) -> usize {
         words::level(self.affinity)
     }
-    fn dragging(&self) -> bool {
+    pub fn dragging(&self) -> bool {
         self.press.as_ref().is_some_and(|p| p.dragging)
     }
     /// Free to say something.
@@ -141,8 +144,12 @@ impl Pet {
     }
     /// Takes what is around it as it is now. True when it was carried along.
     pub fn look_around(&mut self, world: &World, dip: i32) -> bool {
+        let size = self.m.size;
         self.resize(world, dip);
         let moved = self.m.set_world(world.surfaces(self.m.size), world.screens.clone());
+        if moved || self.m.size != size {
+            self.drawn_at = f64::NEG_INFINITY;
+        }
         let (x, y) = self.at();
         if !self.m.held && !world.monitors.iter().any(|m| m.bounds.has(x as i32, y as i32)) {
             self.home(world, dip);
@@ -164,6 +171,7 @@ impl Pet {
         self.m.reset(f64::from(area.x) + f64::from(area.w) * self.place, &floor);
         self.resize(world, dip);
         self.drawn = None;
+        self.drawn_at = f64::NEG_INFINITY;
     }
     /// Falls from the middle of the screen.
     pub fn drop_in(&mut self, world: &World) {
@@ -242,6 +250,14 @@ impl Pet {
     }
 
     // ---- Pictures ----
+    /// Drawing a cat takes a while, so one that sits still is not drawn as often as another one walks.
+    pub fn due(&self, now: f64) -> bool {
+        // Half a frame early is better than half a frame late.
+        !self.layer.shown || self.rig.is_none() || now - self.drawn_at + 0.008 >= f64::from(self.pace()) / 1e6
+    }
+    pub fn lively(&self) -> bool {
+        self.rig.is_some()
+    }
     fn size(&self) -> i32 {
         self.m.size.round() as i32
     }

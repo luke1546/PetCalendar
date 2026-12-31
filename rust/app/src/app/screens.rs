@@ -190,7 +190,7 @@ impl App {
             Screen::Help => Dialog::help(&self.view.state.settings),
             Screen::Notes => return self.later(|| notes::request(None)),
             Screen::Focus => return self.show_menu(screen, focus::menu()),
-            Screen::Pets => return self.show_menu(screen, pet_menu()),
+            Screen::Pets => return self.call_cat(),
         };
         self.show_dialog(dialog);
     }
@@ -258,8 +258,16 @@ impl App {
         }
         self.arrange();
     }
+    /// The button in the header: a cat, without asking. The settings have all the others.
+    fn call_cat(&mut self) {
+        match pets::add_cat() {
+            Ok(()) => self.say("고양이를 데려왔어요", "바탕화면을 확인해 보세요. 펫을 우클릭하면 이름을 지어 줄 수 있어요."),
+            Err(e) => self.complain("고양이를 데려오지 못했어요", &e.message),
+        }
+        self.outside_changed();
+    }
     fn tour_pet(&mut self) {
-        let words = match pets::add_from_tour() {
+        let words = match pets::add_cat() {
             Ok(()) => "고양이 한 마리를 데려왔어요!",
             Err(e) => {
                 shell::log(&e.message);
@@ -667,40 +675,4 @@ fn open_releases() -> bool {
         });
     }
     opened
-}
-
-/// Adds a pet from the button in the header.
-fn pet_menu() -> Menu {
-    let mut menu = Menu::new().label("펫 추가하기");
-    for (id, name) in petcalendar_core::pets::SPECIES.into_iter().chain([("random", "랜덤")]) {
-        menu = menu.item(name, move || {
-            let added = pets::enable(true).and_then(|()| pets::spawn(id));
-            host::with(|app| match added {
-                Ok(()) => {
-                    let title = match id {
-                        "random" => "새 친구를 데려왔어요".to_owned(),
-                        _ => format!("{name}{} 데려왔어요", object(name)),
-                    };
-                    app.say(&title, "바탕화면을 확인해 보세요. 펫을 우클릭하면 이름을 지어 줄 수 있어요.");
-                }
-                Err(e) => app.complain("펫을 추가하지 못했어요", &e.message),
-            });
-        });
-    }
-    menu
-}
-
-/// 을 or 를, by the last letter.
-fn object(word: &str) -> &'static str {
-    let last = word.chars().next_back().map_or(0, |c| c as u32);
-    if (0xac00..=0xd7a3).contains(&last) && (last - 0xac00) % 28 != 0 {
-        "을"
-    } else {
-        "를"
-    }
-}
-
-#[test]
-fn particles_follow_the_last_letter() {
-    assert_eq!([object("고양이"), object("포메라니안")], ["를", "을"]);
 }

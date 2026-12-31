@@ -73,7 +73,6 @@ pub const STRETCHING: f64 = 2.45;
 pub const STALKING: f64 = 1.68;
 pub const CATCHING: f64 = 8.0;
 pub const ROLLING: f64 = 9.0;
-pub const BOXING: f64 = 6.1;
 pub const DRINKING: f64 = 7.0;
 
 fn smooth(a: f32, b: f32, v: f32) -> f32 {
@@ -100,22 +99,6 @@ fn wool(age: f32) -> f32 {
     let z = age % 3.0;
     141.0 + 53.0 * smooth(0.55, 1.35, z) * (1.0 - smooth(1.7, 2.85, z))
 }
-/// How far the box is down.
-fn dropped(age: f32) -> f32 {
-    smooth(0.0, 0.28, age) * (1.0 - smooth(5.8, 6.1, age))
-}
-/// How far the cat looks out of its box: it ducks, peeps, pops up, ducks, and is up when the box goes.
-fn peeping(age: f32) -> f32 {
-    match age {
-        a if a < 0.9 => 1.0 - smooth(0.27, 0.42, a),
-        a if a < 2.0 => 0.34 * smooth(0.9, 1.1, a),
-        a if a < 2.3 => 0.34 * (1.0 - smooth(2.0, 2.2, a)),
-        a if a < 4.9 => smooth(2.3, 2.55, a) * (1.0 + 0.12 * ((a - 2.55) * 14.0).sin() * (-(a - 2.3) * 5.0).exp()),
-        a if a < 5.4 => 1.0 - smooth(4.9, 5.15, a),
-        a => smooth(5.45, 5.7, a),
-    }
-}
-
 // ---- Drawings ----
 type Dot = [f32; 4];
 type Rgb = [f32; 3];
@@ -528,37 +511,6 @@ impl Paper {
             }
         });
     }
-    /// A box of cardboard in front of the cat.
-    fn carton(&mut self, down: f32, shake: f32) {
-        const LINE: Rgb = [92.0, 58.0, 32.0];
-        let (show, up) = (smooth(0.0, 0.5, down), ((1.0 - down) * 95.0).round());
-        let (top, bottom) = (95.0 - up, 137.0 - up);
-        self.block([53, top as i32, 144, bottom as i32], show, |x, y| {
-            let x = x - shake;
-            Some(match x {
-                x if !(54.0..142.0).contains(&x) => return None,
-                x if x < 56.0 || x >= 140.0 || y < top + 2.0 || y >= bottom - 2.0 => LINE,
-                x if (x - 98.0).abs() < 6.0 && y < top + 18.0 => [232.0, 206.0, 158.0],
-                _ if y < top + 7.0 => [176.0, 126.0, 76.0],
-                x if x > 126.0 => [188.0, 138.0, 86.0],
-                _ => [206.0, 156.0, 100.0],
-            })
-        });
-        // Its two open flaps.
-        for side in [-1.0, 1.0] {
-            self.block([30, top as i32 - 2, 166, top as i32 + 14], show, |x, y| {
-                let q = (x - shake - 98.0) * side - 43.0;
-                let c = y - top - q * 0.5;
-                if !(0.0..=17.0).contains(&q) || !(0.0..=5.5).contains(&c) {
-                    None
-                } else if !(1.4..=4.2).contains(&c) || q > 15.6 {
-                    Some(LINE)
-                } else {
-                    Some([222.0, 176.0, 120.0])
-                }
-            });
-        }
-    }
     /// A biscuit, with a piece gone for every bite.
     fn biscuit(&mut self, cx: i32, cy: i32, bites: i32) {
         const CHIPS: [Point; 4] = [(2.5, -3.0), (4.0, 2.5), (-1.0, 3.5), (-3.5, -1.0)];
@@ -780,7 +732,7 @@ pub struct Rig {
 }
 
 fn sits(p: Pose) -> bool {
-    matches!(p, Pose::Idle | Pose::Tap | Pose::Doze | Pose::Groom | Pose::Pet | Pose::Catch | Pose::Roll | Pose::Box)
+    matches!(p, Pose::Idle | Pose::Tap | Pose::Doze | Pose::Groom | Pose::Pet | Pose::Catch | Pose::Roll)
 }
 fn low(p: Pose) -> bool {
     matches!(p, Pose::Loaf | Pose::Knead | Pose::Eat | Pose::Drink)
@@ -951,7 +903,6 @@ impl Rig {
                 (y - 78.0).atan2((x - 104.0).max(30.0)).clamp(-0.27, 0.17)
             }
             Pose::Roll => 0.17 - 0.1 * smooth(150.0, 194.0, wool(self.age)),
-            Pose::Box if self.age > 2.9 && self.age < 4.6 => 0.13 * ((self.age - 2.9) * 3.7).sin(),
             Pose::Doze if z < 2.65 => 0.2 * smooth(0.5, 2.5, z),
             Pose::Doze => -0.07 * (1.0 - smooth(2.8, 3.3, z)),
             _ => 0.0,
@@ -1077,7 +1028,7 @@ impl Rig {
             }
             Pose::Drink => self.drink(out, drawings, tall, wide),
             Pose::Walk | Pose::Sneak => self.walk(out, drawings, tall, wide),
-            Pose::Idle | Pose::Knead | Pose::Tap | Pose::Doze | Pose::Catch | Pose::Roll | Pose::Box | Pose::Held => {
+            Pose::Idle | Pose::Knead | Pose::Tap | Pose::Doze | Pose::Catch | Pose::Roll | Pose::Held => {
                 self.sit(out, drawings, tall, wide)
             }
         }
@@ -1112,18 +1063,12 @@ impl Rig {
         let press = if knead { (self.age * 6.6).sin() } else { 0.0 };
         let (near, far) = (5.0 * press.max(0.0), 5.0 * (-press).max(0.0));
         let b = 0.5 + 0.5 * (self.time * 2.5).sin();
-        let (paw, down) = (self.paw(), if self.pose == Pose::Box { dropped(self.age) } else { 0.0 });
-        let inside = down > 0.95;
-        let sunk = if inside { 64.5 * (1.0 - peeping(self.age)) } else { 0.0 };
+        let paw = self.paw();
         let body = &drawings[if paw.is_some() { TAP_BODY } else { SIT_BODY }];
         let shut = body.blink_if(SIT_EYE, self.shut);
         let (turn, e) = (self.head.x, self.ear.x * 7.0);
-        if !inside {
-            self.sit_tail(out, drawings, tall, wide);
-        }
-        let bottom = if inside { GROUND as i32 } else { CELL };
-        out.warp(shut.as_ref().unwrap_or(body), [40, -10, CELL, bottom], |mut x, mut y| {
-            y -= sunk;
+        self.sit_tail(out, drawings, tall, wide);
+        out.warp(shut.as_ref().unwrap_or(body), [40, -10, CELL, CELL], |mut x, mut y| {
             if knead {
                 let lift = match x {
                     x if !(93.5..=127.0).contains(&x) => 0.0,
@@ -1169,10 +1114,6 @@ impl Rig {
             // It always gets away.
             Pose::Catch => out.butterfly(butterfly(self.age), self.age, shown(self.age, CATCHING)),
             Pose::Roll => out.wool(wool(self.age), shown(self.age, ROLLING)),
-            Pose::Box => {
-                let up = peeping(self.age);
-                out.carton(down, if inside && up > 0.02 && up < 0.3 { (self.age * 40.0).sin() * 0.8 } else { 0.0 });
-            }
             _ => {}
         }
     }
@@ -1457,7 +1398,7 @@ mod tests {
     use std::rc::Rc;
     use std::time::Instant;
 
-    const ALL: [Pose; 22] = [
+    const ALL: [Pose; 21] = [
         Pose::Idle,
         Pose::Walk,
         Pose::Groom,
@@ -1478,7 +1419,6 @@ mod tests {
         Pose::Sneak,
         Pose::Catch,
         Pose::Roll,
-        Pose::Box,
         Pose::Drink,
     ];
 
@@ -1503,7 +1443,7 @@ mod tests {
             for pose in ALL {
                 let (mut strip, mut slowest, mut one) = (Vec::new(), 0.0f64, (0, 0));
                 for i in 0..if size == 96.0 { 60 } else { 6 } {
-                    let long = matches!(pose, Pose::Catch | Pose::Roll | Pose::Box | Pose::Drink);
+                    let long = matches!(pose, Pose::Catch | Pose::Roll | Pose::Drink);
                     let dt = if size != 96.0 {
                         0.3
                     } else if long {

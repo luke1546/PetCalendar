@@ -177,6 +177,17 @@ test('undo works from the due date but text boxes keep their keys', withApp({ fi
   await app.until(s => s.tasks.length === 1, 'redo from the due date');
 }));
 
+test('the paw calls a cat at once, also while the pets are off', withApp({ files: noPets }, async app => {
+  const cats = async () => (await app.send('pets-inspect')).pets.pets?.map(p => p.species) ?? [];
+  assert.deepEqual(await cats(), []);
+  for (const wanted of [['cat'], ['cat', 'cat']]) {
+    await app.click('Open(Pets)');
+    await until(async () => (await cats()).length === wanted.length, 'the cat');
+    assert.deepEqual(await cats(), wanted);
+  }
+  assert.equal(JSON.parse(read(app, 'pets.json')).enabled, true);
+}));
+
 test('pets come back after a restart, also silent ones', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'petcalendar-ui-'));
   fs.writeFileSync(path.join(dir, 'ui-state.json'), '{"quickTourDone":true,"hotkeyMoved":true}');

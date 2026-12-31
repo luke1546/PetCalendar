@@ -17,13 +17,27 @@ pub struct Palette {
     pub name: &'static str,
     /// None leaves the pictures as they are.
     pub fur: Option<Color>,
+    /// More than one color, for cats only. `fur` is then the color of what they say.
+    special: Option<&'static Special>,
+}
+/// A coat that goes from one color to the next, from the ears down to the paws.
+#[derive(Debug, PartialEq)]
+struct Special {
+    name: &'static str,
+    /// The color of the bubbles.
+    fur: u32,
+    coat: &'static [u32],
+    /// Stripes of a color of their own.
+    stripes: Option<u32>,
+    /// Where the light falls.
+    shine: Option<u32>,
 }
 
 const fn dyed(name: &'static str, fur: u32) -> Palette {
-    Palette { name, fur: Some(Color(fur)) }
+    Palette { name, fur: Some(Color(fur)), special: None }
 }
 const fn plain(name: &'static str) -> Palette {
-    Palette { name, fur: None }
+    Palette { name, fur: None, special: None }
 }
 
 const COATS: [Palette; 9] = [
@@ -36,6 +50,22 @@ const COATS: [Palette; 9] = [
     dyed("하늘", 0x77b3de),
     dyed("민트", 0x7dc6ab),
     dyed("분홍", 0xe39cb7),
+];
+
+const fn special(name: &'static str, fur: u32, coat: &'static [u32], stripes: Option<u32>, shine: Option<u32>) -> Special {
+    Special { name, fur, coat, stripes, shine }
+}
+static SPECIAL: [Special; 10] = [
+    special("오로라", 0xa58bf0, &[0x6fe3c1, 0x67b7ee, 0xa58bf0, 0xf09ad0], None, None),
+    special("노을", 0xff9468, &[0xffd071, 0xff9468, 0xe0688f, 0x8a64b8], None, None),
+    special("바다", 0x4fb2e0, &[0x9be8ec, 0x4fb2e0, 0x3a72c4], None, None),
+    special("무지개", 0x86dc97, &[0xff8f8f, 0xffc56e, 0xf3ea7a, 0x86dc97, 0x7fbcf5, 0xb794f0], None, None),
+    special("벚꽃", 0xf79fbe, &[0xffe9ef, 0xffc4d6, 0xf79fbe], Some(0xf0789f), None),
+    special("황금", 0xfad64a, &[0xfff06a, 0xfdd835, 0xf5b81c], Some(0xd98a12), Some(0xfffbd0)),
+    special("달빛", 0xb9c6e8, &[0xdfe6f7, 0xb9c6e8], Some(0x7f92c9), Some(0xffffff)),
+    special("은하수", 0x9fb8ff, &[0x35306f, 0x2b3f86, 0x5a3a90], Some(0x9fb8ff), None),
+    special("용암", 0xff7a2a, &[0x4a3a40, 0x40303a], Some(0xff7a2a), None),
+    special("네온", 0x3df0c8, &[0x2b3a48, 0x24303e], Some(0x3df0c8), None),
 ];
 
 pub fn palettes(species: &str) -> Vec<Palette> {
@@ -58,8 +88,22 @@ pub fn palettes(species: &str) -> Vec<Palette> {
             dreams.into_iter().chain(COATS[..3].iter().copied()).collect()
         }
         "redPanda" => with("적갈색"),
+        "cat" => {
+            let more = SPECIAL.iter().map(|s| Palette { name: s.name, fur: Some(Color(s.fur)), special: Some(s) });
+            with("치즈").into_iter().chain(more).collect()
+        }
         _ => with("치즈"),
     }
+}
+
+/// Colors that no new cat has, because a special one is much like them. Those that have one keep it.
+const RETIRED: [&str; 3] = ["분홍", "하늘", "크림"];
+
+/// The colors a new pet can have.
+pub fn new_palettes(species: &str) -> Vec<Palette> {
+    let mut all = palettes(species);
+    all.retain(|p| species != "cat" || !RETIRED.contains(&p.name));
+    all
 }
 
 /// The color of the speech bubbles of a pet.
@@ -136,16 +180,45 @@ fn dye(kind: &Species, fur: Color, [r, g, b]: [f64; 3]) -> Option<[f64; 3]> {
     coat.then(|| [fr, fg, fb].map(|f| f * light / reference))
 }
 
+fn channels(color: u32) -> [f64; 3] {
+    [16, 8, 0].map(|s| f64::from(color >> s & 255))
+}
+fn blend(a: [f64; 3], b: [f64; 3], part: f64) -> [f64; 3] {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * part)
+}
+impl Special {
+    /// The color of the coat that far down, from 0 to 1, where the drawing is that light.
+    fn color(&self, down: f64, light: f64) -> [f64; 3] {
+        let part = |from: f64, to: f64| {
+            let v = ((light - from) / (to - from)).clamp(0.0, 1.0);
+            v * v * (3.0 - 2.0 * v)
+        };
+        let last = self.coat.len() - 1;
+        let at = down.clamp(0.0, 1.0) * last as f64;
+        let i = (at as usize).min(last - 1);
+        let mut color = blend(channels(self.coat[i]), channels(self.coat[i + 1]), at - i as f64).map(|v| v * light / 170.0);
+        if let Some(stripes) = self.stripes {
+            // Darker than the coat, but lighter than the way to an outline.
+            let stripe = part(82.0, 112.0) * (1.0 - part(128.0, 154.0));
+            color = blend(color, channels(stripes).map(|v| v * (light / 118.0).min(1.15)), stripe);
+        }
+        if let Some(shine) = self.shine {
+            color = blend(color, channels(shine), part(165.0, 205.0) * 0.75);
+        }
+        color
+    }
+}
+
 /// The cat's outlines are soft: the brown between a line and the coat is dyed in part.
-fn dye_softly(fur: Color, c: [f64; 3]) -> [f64; 3] {
+fn dye_softly(palette: &Palette, fur: Color, down: f64, c: [f64; 3]) -> [f64; 3] {
     let [r, g, b] = c;
     let part = |v: f64, from: f64, to: f64| ((v - from) / (to - from)).clamp(0.0, 1.0);
     // White paws and the pink of ears and nose are not that orange.
     let coat = part(r, 45.0, 90.0) * part(r - b, 25.0, 55.0) * part(g / b.max(1.0), 1.17, 1.27) * part(r / g.max(1.0), 1.10, 1.18);
     // Orange as the dye knows it, so that every shade of the coat counts.
-    let [fr, fg, fb] = [16, 8, 0].map(|s| f64::from(fur.0 >> s & 255));
-    let light = (r * 0.30 + g * 0.59 + b * 0.11) / 170.0;
-    [(r, fr), (g, fg), (b, fb)].map(|(v, f)| v + (f * light - v) * coat)
+    let light = r * 0.30 + g * 0.59 + b * 0.11;
+    let to = palette.special.map_or_else(|| channels(fur.0).map(|f| f * (light / 170.0)), |s| s.color(down, light));
+    blend(c, to, coat)
 }
 
 // ---- Sheets ----
@@ -256,6 +329,10 @@ impl Sheet {
     }
 }
 
+/// Where the colors of a special coat begin and end in a drawing.
+const EARS: i32 = 35;
+const PAWS: i32 = 132;
+
 /// The drawings of the cat in one color.
 pub fn cat_sprites(palette: &Palette) -> Option<Sprites> {
     let sheet = Pixmap::decode_png(include_bytes!("cat.png")).ok()?;
@@ -277,7 +354,8 @@ pub fn cat_sprites(palette: &Palette) -> Option<Sprites> {
             let mut color = [c.red(), c.green(), c.blue()].map(u32::from);
             if let Some(fur) = palette.fur.filter(|_| alpha > 0) {
                 let straight = color.map(|v| f64::from((v * 255 / alpha).min(255)));
-                color = dye_softly(fur, straight).map(|v| v.clamp(0.0, 255.0) as u32 * alpha / 255);
+                color = dye_softly(palette, fur, f64::from(y - EARS) / f64::from(PAWS - EARS), straight)
+                    .map(|v| v.clamp(0.0, 255.0) as u32 * alpha / 255);
             }
             alpha << 24 | color[0] << 16 | color[1] << 8 | color[2]
         };
@@ -483,6 +561,16 @@ mod tests {
                 });
             }
         });
+    }
+
+    #[test]
+    fn retired_colors_are_only_for_cats_that_have_one() {
+        for name in RETIRED {
+            let has = |all: Vec<Palette>| all.iter().any(|p| p.name == name);
+            assert!(has(palettes("cat")) && !has(new_palettes("cat")), "{name}");
+            assert!(has(new_palettes("redPanda")), "{name}");
+        }
+        assert_eq!(new_palettes("cat").len(), 17);
     }
 
     #[test]

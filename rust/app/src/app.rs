@@ -2036,7 +2036,7 @@ impl App {
             Action::Window(WindowButton::Maximize) => "최대화",
             Action::Open(Screen::Settings) => "설정 및 백업",
             Action::Open(Screen::Tour) => "퀵투어 다시 보기",
-            Action::Open(Screen::Pets) => "펫 추가하기",
+            Action::Open(Screen::Pets) => "고양이 부르기",
             Action::Open(Screen::Focus) => return Some(self.focus_hint()),
             Action::Open(Screen::Notes) => "스티커 메모",
             Action::Open(Screen::Overdue) => "지나간 미완료 일정을 오늘로 옮기거나 완료해요",

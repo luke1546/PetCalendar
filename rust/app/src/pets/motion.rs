@@ -1,5 +1,5 @@
 //! How pets move: walking, jumping between windows, falling, sleeping.
-use super::cat::{BOXING, CATCHING, DRINKING, EATING, ROLLING, STALKING, STRETCHING};
+use super::cat::{CATCHING, DRINKING, EATING, ROLLING, STALKING, STRETCHING};
 use crate::canvas::Rect;
 use std::rc::Rc;
 
@@ -111,7 +111,6 @@ pub enum Pose {
     Catch,
     /// Plays with a ball of wool.
     Roll,
-    Box,
     Drink,
 }
 
@@ -483,7 +482,6 @@ impl Motion {
             }
             Pose::Catch if self.age >= CATCHING => self.sit_a_while(),
             Pose::Roll if self.age >= ROLLING => self.sit_a_while(),
-            Pose::Box if self.age >= BOXING => self.sit_a_while(),
             Pose::Drink if self.age >= DRINKING => self.sit_a_while(),
             _ => {}
         }
@@ -642,7 +640,6 @@ impl Motion {
             (Pose::Sneak, 0.05),
             (Pose::Catch, 0.04),
             (Pose::Roll, 0.04),
-            (Pose::Box, 0.03),
             (Pose::Drink, 0.03),
         ] {
             if roll < part {
@@ -661,7 +658,7 @@ impl Motion {
             Pose::Doze => 6.7,
             Pose::Sneak => 5.0 + more * 4.0,
             // These end by themselves.
-            Pose::Catch | Pose::Roll | Pose::Box | Pose::Drink => 60.0,
+            Pose::Catch | Pose::Roll | Pose::Drink => 60.0,
             _ => 1.5 + more * 3.0,
         };
         match next {
@@ -860,11 +857,11 @@ mod tests {
         for step in [(Pose::Doze, Pose::Sleep), (Pose::Sleep, Pose::Stretch), (Pose::Stretch, Pose::Idle), (Pose::Stalk, Pose::Rise)] {
             assert!(after.contains(&step), "{step:?}");
         }
-        for pose in [Pose::Loaf, Pose::Knead, Pose::Groom, Pose::Walk, Pose::Sneak, Pose::Catch, Pose::Roll, Pose::Box, Pose::Drink] {
+        for pose in [Pose::Loaf, Pose::Knead, Pose::Groom, Pose::Walk, Pose::Sneak, Pose::Catch, Pose::Roll, Pose::Drink] {
             assert!(after.iter().any(|s| s.1 == pose), "{pose:?}");
         }
         for step in &after {
-            if matches!(step.0, Pose::Catch | Pose::Roll | Pose::Box | Pose::Drink | Pose::Sneak) {
+            if matches!(step.0, Pose::Catch | Pose::Roll | Pose::Drink | Pose::Sneak) {
                 assert!(matches!(step.1, Pose::Idle), "{step:?}");
             }
         }

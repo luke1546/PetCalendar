@@ -281,7 +281,7 @@ impl Pets {
     }
     fn spawn(&mut self, kind: &'static Species, saved: Option<(Palette, &Record)>, falls: bool) -> Id {
         let random = &mut self.random;
-        let bag = self.colors.entry(kind.id).or_insert_with(|| Bag::new(art::palettes(kind.id)));
+        let bag = self.colors.entry(kind.id).or_insert_with(|| Bag::new(art::new_palettes(kind.id)));
         let palette = saved.map_or_else(|| bag.next(random), |s| s.0);
         let mut pet = Pet::new(kind, palette, 0.1 + random.part() * 0.8, event);
         if let Some((_, r)) = saved {
@@ -959,7 +959,7 @@ pub fn spawn(species: &str) -> Result<()> {
     change(|p| p.add(species))
 }
 /// Adds a cat, switching the pets on first.
-pub fn add_from_tour() -> Result<()> {
+pub fn add_cat() -> Result<()> {
     change(|p| {
         if !p.enabled {
             let first = p.prefs.pets.is_empty() && !p.prefs.allow_empty;

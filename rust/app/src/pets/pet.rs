@@ -233,7 +233,7 @@ impl Pet {
                 Pose::Sleep => 100_000,
                 Pose::Idle | Pose::Loaf | Pose::Doze => 40_000,
                 Pose::Groom | Pose::Pet | Pose::Knead | Pose::Tap | Pose::Eat => 30_000,
-                Pose::Catch | Pose::Roll | Pose::Box | Pose::Drink => 30_000,
+                Pose::Catch | Pose::Roll | Pose::Drink => 30_000,
                 _ => MOVING,
             }
             .max(MOVING);

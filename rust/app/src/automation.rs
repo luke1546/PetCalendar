@@ -314,7 +314,7 @@ fn change_pets(body: &Value) -> Result<()> {
         "enable" => pets::enable(true),
         "disable" => pets::enable(false),
         "spawn" => pets::spawn(body["species"].as_str().unwrap_or("cat")),
-        "tour-spawn" => pets::add_from_tour(),
+        "tour-spawn" => pets::add_cat(),
         "home" => {
             pets::home();
             Ok(())

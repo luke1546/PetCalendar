@@ -50,7 +50,7 @@ const DRAWING: Duration = Duration::from_millis(9);
 /// Between two snacks.
 const DIGESTION: i64 = 10 * 60_000;
 const TALKATIVE: [&str; 6] =
-    ["수다쟁이 · 30초~1분", "말이 많은 편 · 1~2분", "보통 · 2~3분", "조용한 편 · 3~5분", "과묵함 · 5~10분", "말 안 함"];
+    ["수다쟁이 · 1~2분", "말이 많은 편 · 3~5분", "보통 · 5~10분", "조용한 편 · 10~30분", "과묵함 · 30분~1시간", "말 안 함"];
 const SIZES: [(i32, &str); 3] = [(64, "작게"), (96, "보통"), (128, "크게")];
 
 struct Pets {

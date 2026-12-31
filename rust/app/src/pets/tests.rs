@@ -159,7 +159,7 @@ fn chatter_has_its_own_time_for_each_pet() {
     p.prefs.chatter_enabled = true;
     p.prefs.summary_enabled = false;
     let ids = p.ids();
-    for (mood, (from, to)) in (1..).zip([(30, 60), (60, 120), (120, 180), (180, 300), (300, 600)]) {
+    for (mood, (from, to)) in (1..).zip([(60, 120), (180, 300), (300, 600), (600, 1800), (1800, 3600)]) {
         p.list[0].personality = mood;
         p.reset_chatter();
         p.talk();
@@ -191,6 +191,16 @@ fn chatter_has_its_own_time_for_each_pet() {
     assert!(words_of(&p, Role::Chatter).is_none(), "nothing is caught up on");
     set_mood(&mut p, ids[0], SILENT);
     assert_eq!(p.speech.next_chat(ids[0]), None);
+    // The quietest one waits longer than it takes to be thought asleep, and talks all the same.
+    p.reset_chatter();
+    p.talk();
+    let mut minutes = 0;
+    while words_of(&p, Role::Chatter).is_none() {
+        minutes += 1;
+        assert!(minutes <= 61, "it never talks");
+        later(&mut p, 60);
+    }
+    assert!(minutes >= 30, "{minutes}");
 }
 fn set_mood(p: &mut Pets, id: Id, mood: i32) {
     p.pet_mut(id).unwrap().personality = mood;

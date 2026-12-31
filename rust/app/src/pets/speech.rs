@@ -83,7 +83,7 @@ impl Speech {
 }
 
 /// Seconds between two chats, from talkative to quiet.
-const PAUSES: [(i64, i64); 5] = [(30, 60), (60, 120), (120, 180), (180, 300), (300, 600)];
+const PAUSES: [(i64, i64); 5] = [(60, 120), (180, 300), (300, 600), (600, 1800), (1800, 3600)];
 
 fn local(utc: i64) -> Moment {
     Zone::local().from_utc(Moment(utc.div_euclid(1000)))

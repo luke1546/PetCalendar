@@ -2,11 +2,11 @@
 
 일정과 할 일을 정리하고, 데스크톱 펫과 함께하는 Windows 캘린더입니다.
 
-캘린더 창은 웹 엔진 없이 Windows 기본 화면 기능(WinForms)으로 직접 그립니다. 가볍고 빠르게 열리며, 메모리는 40~60MB 정도만 사용합니다(이전 WebView2 버전은 260MB 이상). v2.x에서 업데이트해도 일정·할 일·설정·펫이 그대로 이어집니다.
+5.0.0부터 프로그램 전체를 Rust로 다시 만들었습니다. .NET이나 웹 엔진 없이 실행 파일 하나로 가볍고 빠르게 열립니다. 4.x에서 업데이트해도 일정·할 일·설정·펫이 그대로 이어집니다.
 
-[최신 설치 파일 다운로드](https://github.com/luke1546/PetCalendar/releases/latest) · **v4.1.8**
+[최신 설치 파일 다운로드](https://github.com/luke1546/PetCalendar/releases/latest) · **v5.0.0**
 
-설치 없이 쓰고 싶다면 릴리스의 `PetCalendar-Portable-<버전>.exe` 하나만 받아 실행하세요. 처음 실행할 때 앱 파일을 `%LOCALAPPDATA%\PetCalendar\portable`에 풀어서 실행하며, 일정은 설치판과 같은 위치에 저장됩니다.
+설치 없이 쓰고 싶다면 릴리스의 `PetCalendar-Portable-<버전>.exe` 하나만 받아 실행하세요. 일정은 설치판과 같은 위치에 저장됩니다.
 
 이 문서는 `main` 브랜치 기준입니다. 설치 파일의 기능은 해당 [릴리스 안내](https://github.com/luke1546/PetCalendar/releases)와 함께 확인하세요.
 
@@ -24,7 +24,7 @@
 
 ![펫 7종과 색상별 모습](docs/screenshots/pet-colors.png)
 
-이미지는 실제 펫 렌더러로 그린 색상별 정지 화면입니다. 앱에서는 걷기·점프와 같은 동작을 볼 수 있습니다.
+이미지는 실제 펫 렌더러로 그린 색상별 정지 화면입니다. 앱에서는 걷기·점프와 같은 동작을 볼 수 있습니다. 고양이는 기지개, 식빵 굽기, 꾹꾹이, 나비 잡기, 실뭉치 놀이, 상자 놀이도 합니다.
 
 ![바탕화면과 창 위를 돌아다니는 펫들](docs/screenshots/pets-on-desktop.png)
 
@@ -97,43 +97,40 @@
 
 ## 실행 환경
 
-Windows x64, .NET Framework 4.8이 필요합니다. Microsoft Edge WebView2 Runtime은 더 이상 필요하지 않습니다. 일정과 설정은 사용자 PC의 `%LOCALAPPDATA%\PetCalendar\data`에 저장됩니다.
+Windows 10 이상 x64에서 실행됩니다. 따로 설치할 프로그램은 없습니다. 일정과 설정은 사용자 PC의 `%LOCALAPPDATA%\PetCalendar\data`에 저장됩니다.
 
 ## 소스에서 빌드
 
-저장소 폴더에서 Windows PowerShell로 다음 명령을 실행합니다.
+[rustup](https://rustup.rs)과 Visual Studio의 C++ 빌드 도구(또는 llvm-mingw)가 필요합니다. 저장소 폴더에서 Windows PowerShell로 실행합니다.
 
 ```powershell
-.\desktop\build.ps1
+. .\tools\rust-env.ps1
+cd rust
+cargo build --profile quick
 ```
 
-결과물은 `dist/app/PetCalendar.exe`입니다. 설치 파일 생성에는 NSIS가 필요하며, 설치한 컴파일러 경로를 지정할 수 있습니다.
+결과물은 `rust/target/quick/PetCalendar.exe`입니다. 이렇게 만든 앱은 데이터 폴더가 따로라서 설치된 캘린더의 일정을 바꾸지 않습니다. 설치판과 무설치판은 NSIS 3.11을 `artifacts/tools/nsis-3.11`에 두고 다음 명령으로 만듭니다.
 
 ```powershell
-.\desktop\package.ps1 -Compiler 'C:\Program Files (x86)\NSIS\makensis.exe'
+.\rust\installer\build.ps1 -Kind official
 ```
 
-테스트는 앱을 빌드한 뒤 Windows에서 실행합니다. `.mjs` 테스트에는 Node.js도 필요합니다.
+테스트는 `rust` 폴더에서 실행합니다. 화면 테스트에는 Node.js가 필요하며, 먼저 앱을 빌드해야 합니다.
 
 ```powershell
-node --test tests/native-pets-tour.test.mjs
-node --test tests/calendar.test.mjs tests/calendar-index.test.mjs tests/calendar-order-repeat.test.mjs tests/desktop-parity.test.mjs
-powershell -ExecutionPolicy Bypass -File tests/brand-migration.ps1
-powershell -ExecutionPolicy Bypass -File tests/pet-schedule.ps1
+cargo test --profile quick
+node --test tests/ui/access.test.mjs tests/ui/drag.test.mjs tests/ui/reliability.test.mjs tests/ui/windows.test.mjs
 ```
-
-펫 설정, 퀵투어 펫 추가, 재시작 보존은 `tests/native-pets-tour.test.mjs`가 앱의 자동화 명령으로 검증합니다. 브랜드 이전 규칙은 `brand-migration.ps1`이 `Core.cs`를 직접 컴파일해 검증합니다.
 
 ## 구성
 
-- `desktop/` — Windows 앱, 위젯, 펫과 호스트 소스
-- `desktop/native/` — 캘린더 창 네이티브 구현 (화면 그리기, 입력 필드, 대화상자, 설정, 일정 로직)
-- `desktop/ui/model.mjs` — 일정 계산 기준 원본(테스트가 C# 계산과 비교). `holidays.json`은 빌드에 포함되는 공휴일 자료입니다.
-- `desktop/pet-engine/` — 펫 애니메이션 및 동작 엔진
-- `desktop/pets.zip` — 앱에 포함되는 동물 이미지와 프레임 정보
-- `desktop/emoji.zip` — 말풍선에서 사용하는 컬러 이모지 이미지
-- `desktop/fonts.zip` — 설정에서 고를 수 있는 글꼴 (필요할 때만 불러옵니다)
-- `tests/` — 일정, 위젯, 펫과 설치 동작 검증
+- `rust/core/` — 일정 계산, 저장, 백업, 펫 대사 등 화면과 무관한 부분
+- `rust/app/` — 캘린더 창, 위젯, 메모, 알림과 데스크톱 펫
+- `rust/cat/` — 고양이 그림과 동작을 만들고 시험하는 작업 폴더
+- `rust/installer/` — 설치 파일
+- `rust/tests/` — 화면과 설치·업데이트 검증
+- `desktop/` — 4.x(.NET) 소스. `pets.zip`(동물 이미지), `emoji.zip`(컬러 이모지), `fonts.zip`(글꼴), `ui/holidays.json`(공휴일 자료)은 5.x에도 들어갑니다.
+- `tests/` — 4.x 검증과, 4.x와 5.x의 계산 결과·성능 비교
 - `tools/` — 공휴일 자료와 동물 이미지 팩을 만드는 스크립트
 - `docs/screenshots/` — 샘플 데이터로 촬영한 화면
 

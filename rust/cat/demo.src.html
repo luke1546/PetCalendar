@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>고양이 모션 비교</title>
+<style>
+body{margin:0;background:#f6f1e7;color:#43372a;font:15px/1.6 "Malgun Gothic",sans-serif}
+main{max-width:1000px;margin:auto;padding:20px}h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:8px 0 6px}p{margin:0 0 12px}
+section{background:#a9c3d6;border-radius:10px;margin:10px 0;position:relative;overflow:hidden;border-bottom:10px solid #8c7450}
+section b{position:absolute;left:14px;top:8px}canvas{display:block;width:100%;touch-action:none}#new{cursor:grab}
+button{font:inherit;padding:6px 14px;margin:0 6px 6px 0;border:1px solid #8c7450;border-radius:7px;background:#fffdf7;cursor:pointer}
+button[aria-pressed=true]{background:#8c7450;color:#fff}
+</style>
+<main><h1>고양이 모션 비교</h1><p>아래 고양이를 클릭하면 쓰다듬고, 잡아서 흔들거나 던질 수도 있어요.</p>
+<div id="modes"></div>
+<section><b>지금 (그림 8장 넘기기)</b><canvas id="old" width="960" height="250"></canvas></section>
+<section><b>새 방식 (뼈대 + 물리)</b><canvas id="new" width="960" height="250"></canvas></section></main>
+<script>
+const ATLAS="@@ATLAS@@",CLEAN="@@CLEAN@@",INFO=@@INFO@@;
+const C=157,W=260,H=230,OX=52,OY=52,GROUND=137,STEPS=32;       // one cell, the drawing area, the cell in it
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v)),smooth=(a,b,v)=>{v=clamp((v-a)/(b-a),0,1);return v*v*(3-2*v)},mix=(a,b,t)=>a+(b-a)*t;
+let cells=[];
+const px=()=>new Float32Array(C*C*4);
+function sample(s,x,y,o){                              // bilinear, premultiplied
+  const x0=Math.floor(x),y0=Math.floor(y),fx=x-x0,fy=y-y0;o[0]=o[1]=o[2]=o[3]=0;
+  for(let j=0;j<2;j++)for(let i=0;i<2;i++){const X=x0+i,Y=y0+j;if(X<0||Y<0||X>=C||Y>=C)continue;
+    const w=(i?fx:1-fx)*(j?fy:1-fy),k=(Y*C+X)*4;for(let c=0;c<4;c++)o[c]+=s[k+c]*w}
+}
+const T=[0,0,0,0];
+function over(out,X,Y,c){const k=(Y*W+X)*4,a=1-c[3]/255;for(let i=0;i<4;i++)out[k+i]=c[i]+out[k+i]*a}
+function warp(out,src,box,back){                       // back: where a drawn point comes from
+  for(let y=box[1];y<box[3];y++)for(let x=box[0];x<box[2];x++){const p=back(x,y);sample(src,p[0],p[1],T);if(T[3]>1)over(out,x+OX,y+OY,T)}
+}
+const only=(s,f)=>{const o=px();for(let y=0;y<C;y++)for(let x=0;x<C;x++)if(f(x,y))for(let c=0;c<4;c++)o[(y*C+x)*4+c]=s[(y*C+x)*4+c];return o};
+
+// ---- A bendy part: every pixel is kept at its place along and beside a line, and the line bends.
+function spine(points,n=28){
+  let len=[0];for(let i=1;i<points.length;i++)len.push(len[i-1]+Math.hypot(points[i][0]-points[i-1][0],points[i][1]-points[i-1][1]));
+  const total=len.at(-1),q=[];
+  for(let i=0;i<=n;i++){const l=total*i/n;let k=1;while(k<points.length-1&&len[k]<l)k++;const t=(l-len[k-1])/(len[k]-len[k-1]);q.push([mix(points[k-1][0],points[k][0],t),mix(points[k-1][1],points[k][1],t)])}
+  let a=[];for(let i=0;i<n;i++)a.push(Math.atan2(q[i+1][1]-q[i][1],q[i+1][0]-q[i][0]));
+  for(let i=1;i<n;i++){while(a[i]-a[i-1]>Math.PI)a[i]-=2*Math.PI;while(a[i]-a[i-1]<-Math.PI)a[i]+=2*Math.PI}
+  for(let r=0;r<4;r++)a=a.map((v,i)=>(a[Math.max(0,i-1)]+2*v+a[Math.min(n-1,i+1)])/4);
+  return{base:points[0],a,step:total/n,n};
+}
+function lay(sp,base,bend){                            // points and directions of the line when bent
+  const p=[[...base]],a=sp.a.map((v,i)=>v+bend((i+.5)/sp.n));
+  for(let i=0;i<sp.n;i++)p.push([p[i][0]+Math.cos(a[i])*sp.step,p[i][1]+Math.sin(a[i])*sp.step]);
+  const d=p.map((_,i)=>(a[Math.max(0,i-1)]+a[Math.min(sp.n-1,i)])/2);return{p,d};
+}
+function bendDraw(out,src,sp,base,bend,R,fat=1){
+  const from=lay(sp,sp.base,()=>0),to=lay(sp,base,bend),xs=to.p.map(p=>p[0]),ys=to.p.map(p=>p[1]);
+  const box=[Math.max(-OX,Math.floor(Math.min(...xs)-R)),Math.max(-OY,Math.floor(Math.min(...ys)-R)),Math.min(W-OX,Math.ceil(Math.max(...xs)+R)),Math.min(H-OY,Math.ceil(Math.max(...ys)+R))];
+  warp(out,src,box,(x,y)=>{
+    let best=1e9,seg=0,at=0;
+    for(let i=0;i<sp.n;i++){const a=to.p[i],b=to.p[i+1],dx=b[0]-a[0],dy=b[1]-a[1];let t=((x-a[0])*dx+(y-a[1])*dy)/(sp.step*sp.step);
+      if(i>0)t=Math.max(0,t);if(i<sp.n-1)t=Math.min(1,t);const e=(a[0]+dx*t-x)**2+(a[1]+dy*t-y)**2;if(e<best){best=e;seg=i;at=t}}
+    if(best>(R*(fat>1?mix(.6,1,smooth(.05,.45,(seg+at)/sp.n)):1))**2||at<-R/sp.step||at>1+R/sp.step)return[-9,-9];
+    const c=clamp(at,0,1),dir=o=>mix(o.d[seg],o.d[seg+1],c),pt=o=>[mix(o.p[seg][0],o.p[seg+1][0],at),mix(o.p[seg][1],o.p[seg+1][1],at)];
+    const q=pt(to),d=dir(to),n=(-(x-q[0])*Math.sin(d)+(y-q[1])*Math.cos(d))/mix(1,fat,smooth(.05,.45,(seg+c)/sp.n)),f=pt(from),g=dir(from);
+    return[f[0]-Math.sin(g)*n,f[1]+Math.cos(g)*n];
+  });
+}
+// ---- Springs
+class Spring{constructor(k,c,x=0){this.k=k;this.c=c;this.x=x;this.v=0}step(dt,to=0){this.v+=((to-this.x)*this.k-this.v*this.c)*dt;this.x+=this.v*dt;return this.x}}
+class Chain{                                            // joints from the root to the tip, each dragged along by the one before
+  constructor(n,k,c,pull){this.j=Array.from({length:n},()=>new Spring(k,c));this.pull=pull}
+  step(dt,want,kick){let before=0;this.j.forEach((s,i)=>{const u=(i+1)/this.j.length;s.v+=((before-s.x)*this.pull+kick*u)*dt;before=s.step(dt,want(u))})}
+  at(u){const n=this.j.length,f=u*n,i=Math.floor(f),a=i?this.j[i-1].x:0,b=this.j[Math.min(n-1,i)].x;return mix(a,b,f-i)}
+}
+// ---- Eyes: the lids close over both at the same time
+function skin(src,eyes){const o=src.slice();for(const[l,t,r,b]of eyes)for(let y=t;y<=b;y++)for(let x=l+1;x<r;x++)for(let c=0;c<4;c++)o[(y*C+x)*4+c]=mix(src[(y*C+l)*4+c],src[(y*C+r)*4+c],(x-l)/(r-l));return o}
+function blink(src,bare,eyes,shut){
+  if(shut<.03)return src;const o=bare.slice();
+  for(const[l,t,r,b]of eyes){const mid=mix(t,b,.62),open=1-shut,cx=(l+r)/2;
+    for(let y=t;y<=b;y++)for(let x=l+1;x<r;x++){const k=(y*C+x)*4;
+      if(shut<.85){const sy=mid+(y-mid)/open;if(sy>=t&&sy<=b){sample(src,x,sy,T);for(let c=0;c<4;c++)o[k+c]=T[c]}}
+      else{const u=(x-cx)/((r-l)/2-1.5),line=mid+2.6*(1-u*u)-1;if(Math.abs(u)<=1&&Math.abs(y-line)<1.3){o[k]=38;o[k+1]=14;o[k+2]=10}}}}
+  return o;
+}
+// ---- A biscuit, with a piece gone for every bite
+function biscuit(out,cx,cy,bites){
+  if(bites>2)return;const R=8,edge=d=>clamp(.5-d,0,1);
+  for(let y=-R-1;y<=R+1;y++)for(let x=-R-1;x<=R+1;x++){
+    let d=Math.hypot(x,y)-R;if(bites)d=Math.max(d,bites>1?8-Math.hypot(x+5,y+4):6-Math.hypot(x+7,y+6));
+    const a=edge(d);if(a<=0)continue;const line=edge(-d-1.7),chip=[[2.5,-3],[4,2.5],[-1,3.5],[-3.5,-1]].some(p=>Math.hypot(x-p[0],y-p[1])<1.4),c=line>.5?[62,32,18]:chip?[110,58,30]:y<-2?[232,178,104]:[214,152,80];
+    over(out,cx+x+OX,cy+y+OY,[c[0]*a,c[1]*a,c[2]*a,255*a])}
+}
+// ---- Things to play with
+function blob(out,cx,cy,rx,ry,color,line=[62,32,18],turn=0,border=1.8){          // an oval with an outline
+  const R=Math.ceil(Math.max(rx,ry))+2,c=Math.cos(turn),q=Math.sin(turn),m=Math.min(rx,ry);
+  for(let y=Math.floor(cy-R);y<=cy+R;y++)for(let x=Math.floor(cx-R);x<=cx+R;x++){if(x+OX<0||y+OY<0||x+OX>=W||y+OY>=H)continue;
+    const X=(x-cx)*c+(y-cy)*q,Y=-(x-cx)*q+(y-cy)*c,d=(Math.hypot(X/rx,Y/ry)-1)*m,a=clamp(.5-d,0,1);if(a<=0)continue;
+    const l=line?clamp(d+border+.5,0,1):0,k=typeof color==='function'?color(X/rx,Y/ry):color;over(out,x+OX,y+OY,[0,1,2].map(i=>mix(k[i],line?line[i]:0,l)*a).concat(255*a))}
+}
+function block(out,l,t,r,b,color){for(let y=Math.max(-OY,Math.floor(t));y<Math.min(H-OY,b);y++)for(let x=Math.max(-OX,Math.floor(l));x<Math.min(W-OX,r);x++){const k=color(x,y);if(k)over(out,x+OX,y+OY,[...k,255])}}
+// ---- The cat
+const EYES={sit:[[111,62,128,83]],walk:[[127,69,141,86]],loaf:[[111,95,127,115]],held:[[63,34,81,52],[88,34,105,52]]};
+// Sitting things to do: the drawings in order, how long each stays, and where its paw and head are.
+// [drawing, seconds, moved right by, paw, head]
+const G20=[20,.2,10,[117,98],[0,0]],G23=[23,.2,12,[114,99],[-1,6]],G21=[21,.17,10,[122,95],[1,1]],G22=[22,.24,10,[120,93],[-1,4]];
+const P60=[60,.17,7,[118,98],[0,0]],P61=[61,.2,7,[127,81],[0,0]],P59=[59,.2,8,[130,85],[0,0]];
+const ACTS={groom:{keys:[G20,G23,G20,G23,G20,G23,G21,G22,G21,G22,G21,G22],from:0},
+  pet:{keys:[P60,P61,P60,P59],from:0}};
+// In the air: how steep each drawing is, and the middle of its body.
+const AIR=[[35,30,71,82],[36,6,82,95],[40,-8,82,86],[41,-14,75,86]];
+// Candidates: where the head turns in each of them.
+const bugAt=a=>{const p=a%4*Math.PI/2;return[156+32*Math.cos(p),48+30*Math.cos(2*p-Math.PI)]};
+const ballAt=a=>{const z=a%3;if(z<.55)return 141;return 141+56*smooth(.55,1.35,z)*(1-smooth(1.7,2.85,z))};
+const boxUp=a=>{const z=a%6;return z<.9?0:z<2?.34*smooth(.9,1.1,z):z<2.3?.34*(1-smooth(2,2.2,z)):z<4.9?smooth(2.3,2.55,z)*(1+.12*Math.sin((z-2.55)*14)*Math.exp(-(z-2.3)*5)):1-smooth(4.9,5.15,z)};
+const NEW={
+  bug:{head:a=>{const[x,y]=bugAt(a);return clamp(Math.atan2(y-78,Math.max(30,x-104)),-.27,.17)}},
+  ball:{head:a=>.17-.1*smooth(150,197,ballAt(a))},
+  box:{head:a=>{const z=a%6;return z>2.9&&z<4.6?.13*Math.sin((z-2.9)*3.7):0}},
+};
+class Cat{
+  constructor(){
+    this.t=0;this.pose='sit';this.gait=0;this.vx=0;this.shut=0;this.nextBlink=1.2;this.blinkAt=-9;this.nextEar=2;this.ear=new Spring(420,16);this.earSide=0;
+    this.tail=new Chain(6,46,6.5,60);this.hang=new Chain(5,60,4.2,70);this.squash=new Spring(330,17);this.head=new Spring(90,11);this.nod=new Spring(70,10);this.look=0;this.nextLook=2;
+    const s=cells[0],w=cells[11],h=cells[48];
+    this.sitTail=only(s,(x,y)=>x<61&&y>60&&y<129);this.sitBody=only(cells[64],(x,y)=>x>=60||y<=60);
+    this.sitSpine=spine([[63,121],[56,118],[49,112],[43,102],[41,90],[43,80],[48,72]]);
+    this.walkTail=only(w,(x,y)=>x+y<131&&x<58);
+    this.walkSpine=spine([[53,75],[46,67],[43,58],[42,48],[41,39],[35,33],[29,33]]);
+    this.bare={sit:skin(cells[64],EYES.sit),};
+    this.hangSpine=spine([[78,42],[78,64],[78,86],[78,108],[78,137]]);
+  }
+  to(p){
+    const old=this.pose;if(p===old)return;
+    const sits=q=>['sit','tap','doze','bug','ball','box'].includes(q)||q in ACTS,calm=q=>sits(q)||['walk','sleep','loaf','knead','eat','drink','sneak'].includes(q);
+    if(calm(p)&&calm(old))this.squash.v-=sits(p)&&sits(old)?.5:1.1;
+    // A drawing of the original that belongs between the two.
+    this.via=calm(p)&&calm(old)?p==='sleep'?[45,.18]:old==='sleep'?[33,.18]:sits(p)&&sits(old)||[p,old].some(q=>['loaf','knead','eat','drink'].includes(q))?null:[47,.13]:null;
+    this.pose=p;this.age=0;if(p==='fall')this.pitch=-8;if(p==='air')this.pitch=30;
+  }
+  step(dt,vx,ax,ay){
+    this.t+=dt;const t=this.t;this.age=(this.age||0)+dt;if(this.via&&(this.via[1]-=dt)<=0)this.via=null;
+    if(this.pose==='air'||this.pose==='fall'){const to=clamp((this.rise||0)/11,-16,32);this.pitch+=(to-this.pitch)*(1-Math.exp(-dt*14))}
+    if(t>this.nextBlink){this.blinkAt=t;this.nextBlink=t+(Math.random()<.18?.32:2.2+Math.random()*3.6)}
+    const b=t-this.blinkAt;this.shut=b<.07?b/.07:b<.12?1:b<.24?1-(b-.12)/.12:0;
+    // Dozing: the eyes close, the head sinks, and it wakes with a start.
+    const z=this.age%3.4,dozing=this.pose==='doze';if(dozing)this.shut=Math.max(this.shut,smooth(.2,1.5,z)*(1-smooth(2.62,2.7,z)));
+    if(t>this.nextEar){this.ear.v+=9;this.earSide=Math.random()<.5?0:1;this.nextEar=t+2+Math.random()*5}
+    if(t>this.nextLook){this.look=(Math.random()-.5)*.13;this.nextLook=t+1.5+Math.random()*3}
+    this.ear.step(dt);this.squash.step(dt);this.head.step(dt,this.pose==='sit'?this.watch??this.look:this.pose==='knead'?.07:NEW[this.pose]?.head?NEW[this.pose].head(this.age):dozing?z<2.65?.2*smooth(.5,2.5,z):-.07*(1-smooth(2.8,3.3,z)):0);if(dozing&&z>=2.65&&z-dt<2.65){this.head.v-=2.2;this.squash.v+=.5}
+    const calm=.55+.45*Math.sin(t*.43)*Math.sin(t*.29+1),walk=this.pose==='walk'||this.pose==='sneak';
+    this.tail.step(dt,u=>walk?.2*Math.pow(u,1.3)*Math.sin(this.gait*6.283-u*2.2):(.34*calm+.08)*Math.pow(u,1.5)*Math.sin(t*2-u*2.4),clamp(-ax*.02,-14,14));
+    this.hang.step(dt,u=>.05*u*Math.sin(t*2.6-u),clamp(ax*.022,-60,60));
+    if(walk)this.gait+=Math.abs(vx)*dt/(26/.6);this.vx=vx;
+    this.nod.step(dt,walk?Math.sin(this.gait*12.566)*1.5:0);
+  }
+  // Plays the drawings of something done while sitting. Paw and head glide from one drawing to the next.
+  act(out,{keys,from},tall,wide){
+    let t=this.age,i=0;while(t>=keys[i][1]){t-=keys[i][1];if(++i===keys.length)i=from}
+    const k=keys[i],next=keys[i+1]??keys[from],prev=i>0?keys[i-1]:keys.at(-1),G=.075,first=this.age<k[1]&&i===0;
+    let o=k,f=0;if(t<G&&!first){o=prev;f=.5*(1-smooth(0,1,t/G*.5+.5))*2}else if(t>k[1]-G){o=next;f=smooth(0,1,(t-k[1]+G)/G*.5)}
+    const go=(n,j)=>(o[n][j]+(n===3?o[2]:0)-k[n][j]-(n===3?k[2]:0))*f,px_=go(3,0),py=go(3,1),hx=go(4,0),hy=go(4,1),at=[k[3][0]+k[2]+px_,k[3][1]+py];
+    const src=(this.seats??={})[k[0]]??=only(cells[k[0]],(x,y)=>y<60||x>=(y<92?53:60-k[2])),b=.012*(.5+.5*Math.sin(this.t*2.5));
+    bendDraw(out,this.sitTail,this.sitSpine,[90+(63-90)*wide,GROUND-(GROUND-121)*tall],u=>this.tail.at(u),14);
+    warp(out,src,[-10,-20,C+20,C+4],(x,y)=>{
+      y=GROUND-(GROUND-y)/(tall*(1+b));x=90+(x-90)/wide;
+      const p=1-smooth(10,24,Math.hypot(x-at[0],y-at[1])),h=(1-smooth(84,97,y))*(1-p);
+      return[x-px_*p-hx*h-k[2],y-py*p-hy*h]});
+  }
+  draw(out){
+    out.fill(0);const t=this.t,all=[-10,-20,C+10,C+4];
+    if(this.pose==='held'||(this.pose==='fall'&&this.age<.09)){this.heldBare??=skin(cells[48],EYES.held);return bendDraw(out,blink(cells[48],this.heldBare,EYES.held,this.shut),this.hangSpine,[78,42],u=>smooth(.12,.5,u)*this.hang.at(u),64)}
+    const sq=clamp(this.squash.x,-.28,.2);let tall=1+sq,wide=1-sq*.6;
+    const still=n=>warp(out,cells[n],all,(x,y)=>[78+(x-78)/wide,GROUND-(GROUND-y)/tall]);
+    if(this.via)return still(this.via[0]);
+    if(this.pose==='crouch')return still(this.age<.07?33:this.age<.2?32:34);
+    if(this.pose==='land')return still(this.age<.08?44:this.age<.19?45:47);
+    if(this.pose==='air'||this.pose==='fall'){
+      let k=AIR[0];for(const a of AIR)if(Math.abs(a[1]-this.pitch)<Math.abs(k[1]-this.pitch))k=a;
+      const a=(this.pitch-k[1])*Math.PI/180,c=Math.cos(a),q=Math.sin(a);
+      return warp(out,cells[k[0]],[-20,-20,C+20,C+15],(x,y)=>{const X=x-78,Y=y-86;return[k[2]+X*c-Y*q,k[3]+X*q+Y*c]});
+    }
+    if(this.pose==='stretch'){                          // the back goes up slowly, trembles, and comes down
+      const a=this.age;if(a<.22)return still(45);if(a>2.3)return still(47);
+      const up=smooth(.22,1.1,a)*(1-smooth(1.8,2.3,a)),shake=a>1&&a<1.7?Math.sin(a*70)*.35:0;
+      return warp(out,cells[44],all,(x,y)=>{const h=clamp((GROUND-y)/90,0,1),k=.88+.2*up;return[78+(x-78)/(1.05-.08*up)+shake*h,GROUND-(GROUND-y)/mix(1,k,smooth(0,.35,h))]});
+    }
+    if(this.pose==='stalk'){                            // the rump wiggles twice, then it is off
+      const a=this.age;if(a>1.62)return still(34);
+      const on=smooth(.35,.45,a)*(1-smooth(.8,.9,a))+smooth(1.02,1.12,a)*(1-smooth(1.5,1.6,a)),d=3.4*on*Math.sin(a*25),low=1-.09*smooth(0,.3,a);
+      return warp(out,cells[33],all,(x,y)=>{const h=smooth(4,32,GROUND-y);return[x-d*h*(1-smooth(66,104,x)),GROUND-(GROUND-y)/low-Math.abs(d)*.35*h*(1-smooth(60,95,x))]});
+    }
+    if(this.pose==='loaf'){
+      const b=.5+.5*Math.sin(t*1.9),e=this.ear.x*4,s=blink(cells[33],this.loafBare??=skin(cells[33],EYES.loaf),EYES.loaf,this.shut),w=3.2*Math.sin(t*1.3);
+      return warp(out,s,all,(x,y)=>{const h=GROUND-y,tail=1-smooth(40,50,x),ear=smooth(100,106,x)*(1-smooth(70,84,y));return[78+(x-78)/wide-w*Math.pow(clamp(h/70,0,1),1.5)*tail+e*ear,GROUND-h/(tall*mix(1,1+.03*b,1-tail))]});
+    }
+    if(this.pose==='eat'){                              // sniffs at the biscuit, then three times: a bite, and chewing
+      const a=this.age,z=(a-.5)%.85,n=a<.5?-1:Math.floor((a-.5)/.85),on=n>=0&&n<3,bites=n<0?0:Math.min(3,n+(z>.2||n>2?1:0));
+      const dip=on?smooth(0,.17,z)*(1-smooth(.24,.42,z)):0,chew=on&&z>.36?Math.sin((z-.36)*36):0,sniff=n<0?Math.sin(a*25)*.02:0,q=.05+.2*dip+sniff+chew*.016;
+      biscuit(out,138,129,bites);
+      const s=blink(cells[33],this.loafBare??=skin(cells[33],EYES.loaf),EYES.loaf,Math.max(this.shut,on&&z>.3&&z<.8?1:0));
+      return warp(out,s,all,(x,y)=>{x=78+(x-78)/wide;y=GROUND-(GROUND-y)/tall;
+        const h=smooth(80,104,x)*(1-smooth(118,126,y-(x-100)*.35)),c=Math.cos(q*h),d=Math.sin(q*h),X=x-88,Y=y-98,m=smooth(108,116,y)*h*chew*.7;return[88+X*c+Y*d,98-X*d+Y*c-m]});
+    }
+    if(this.pose==='drink'){                            // laps milk from a bowl
+      const a=this.age,z=a%3.6,on=smooth(.3,.55,z)*(1-smooth(3,3.25,z)),lap=Math.sin(a*21),q=.07+on*(.15+.035*lap),bowl=[96,150,196];
+      const s=blink(cells[33],this.loafBare??=skin(cells[33],EYES.loaf),EYES.loaf,this.shut);
+      blob(out,142,128,15,4.4,(x,y)=>y>-.35?[250,247,238]:[62,104,150],[40,52,84]);
+      if(on>.8&&lap>-.2)blob(out,132,123+lap*1.5,2.3,3.6,[238,112,122],[150,52,66],-.3,1);
+      warp(out,s,all,(x,y)=>{x=78+(x-78)/wide;y=GROUND-(GROUND-y)/tall;const h=smooth(80,104,x)*(1-smooth(118,126,y-(x-100)*.35)),c=Math.cos(q*h),d=Math.sin(q*h),X=x-88,Y=y-98;return[88+X*c+Y*d,98-X*d+Y*c]});
+      return block(out,124,127,161,137,(x,y)=>{const f=(y-127)/10,e=16*(1-.32*f*f),d=Math.abs(x-142);if(d>e||y<128+4.4*Math.sqrt(Math.max(0,1-(d/15)**2))-1.2)return;return d>e-1.8||y>=135?[40,52,84]:y>130&&y<133&&Math.floor((x+2)/5)%2?[226,238,250]:bowl});
+    }
+    if(this.pose in ACTS)return this.act(out,ACTS[this.pose],tall,wide);
+    if(this.pose==='sleep'){const b=.5+.5*Math.sin(t*1.7),s=cells[28];return warp(out,s,all,(x,y)=>{const up=(1+.045*b)*tall,k=1-smooth(96,112,x);return[78+(x-78)/wide,GROUND-(GROUND-y)/mix(tall,up,k)]})}
+    if(['sit','knead','tap','doze','bug','ball','box'].includes(this.pose)){
+      const P=this.pose,A=this.age;let armed=null;
+      const knead=this.pose==='knead',press=knead?Math.sin(this.age*6.6):0,near=5*Math.max(0,press),far=5*Math.max(0,-press);
+      if(P==='bug'){const z=A%2;if(z>.55&&z<1.5)armed=mix(78,20,smooth(.55,.8,z))-14*smooth(.88,.96,z)*(1-smooth(1,1.12,z))+58*smooth(1.2,1.5,z)}
+      if(P==='ball'){const z=A%3;if(z<1)armed=z<.42?mix(80,34,smooth(.05,.3,z)):mix(34,72,smooth(.42,.55,z))+8*smooth(.7,.95,z)}
+      const hidden=P==='box'?86*(1-boxUp(A)):0,drop=P==='box'?smooth(0,.28,A):0,cover=P==='box'&&drop>.95;
+      const taps=this.pose==='tap'||armed!==null,body=(x,y)=>x>=60||y<=60;if(taps)this.tapBody??=only(cells[65+STEPS],body);
+      const b=.5+.5*Math.sin(t*2.5),s=blink(taps?this.tapBody:this.sitBody,taps?this.tapBare??=skin(this.tapBody,EYES.sit):this.bareBody??=only(this.bare.sit,body),EYES.sit,this.shut),r=this.head.x,e=this.ear.x*7;
+      if(!cover)bendDraw(out,this.sitTail,this.sitSpine,[90+(63-90)*wide,GROUND-(GROUND-121)*tall],u=>this.tail.at(u),14);
+      warp(out,s,P==='box'?[-10,-20,C+10,GROUND]:all,(x,y)=>{
+        if(cover){y-=hidden*.75;if(y>GROUND)return[-9,-9]}
+        if(knead){const L=x<93.5||x>127?0:x<109.5?near:far;if(L&&y>104)y=y>=124-L?y+L:104+(y-104)*20/(20-L);x-=press*2.4*smooth(6,60,GROUND-y);y-=Math.abs(press)*1.4*smooth(20,60,GROUND-y)}
+        y=GROUND-(GROUND-y)/(tall*(1+.013*b));x=90+(x-90)/wide;
+        const chest=smooth(88,104,y)*(1-smooth(116,132,y));x=92+(x-92)/(1+.022*b*chest);
+        const nape=smooth(82,108,x),h=1-smooth(mix(58,84,nape),mix(100,94,nape),y),c=Math.cos(r*h),q=Math.sin(r*h),X=x-104,Y=y-88;x=104+X*c+Y*q;y=88-X*q+Y*c;
+        const ex=this.earSide?130:102,w=(1-smooth(30,48,y))*(1-smooth(8,17,Math.abs(x-ex)));return[x+(this.earSide?-e:e)*w,y+Math.abs(e)*.35*w]});
+      if(taps){                                         // two taps and a short wait, again and again
+        const a=this.age,z=a%1.5,hit=q=>smooth(q,q+.1,z)*(1-smooth(q+.12,q+.3,z)),g=(armed??mix(48,13,smooth(0,.2,a))+22*(hit(.3)+hit(.62)))*Math.PI/180,c=Math.cos(g),q=Math.sin(g);
+        warp(out,cells[66+STEPS],[80,40,C+18,C],(x,y)=>{y=GROUND-(GROUND-y)/(tall*(1+.013*b));x=90+(x-90)/wide;const X=x-112,Y=y-107;return[112+X*c+Y*q,107-X*q+Y*c]});
+      }
+      if(P==='bug'){                                    // a butterfly that always gets away
+        const[x,y]=bugAt(A),f=.25+.75*Math.abs(Math.sin(A*17)),k=[92,132,222],l=[42,52,110];
+        blob(out,x-4.6*f,y-3,5.4*f,5.6,k,l,.4,1.3);blob(out,x+4.6*f,y-3,5.4*f,5.6,k,l,-.4,1.3);blob(out,x-3.4*f,y+3.6,3.8*f,3.8,[158,190,246],l,0,1.2);blob(out,x+3.4*f,y+3.6,3.8*f,3.8,[158,190,246],l,0,1.2);blob(out,x,y,1.3,5.4,[50,36,40],null);
+      }
+      if(P==='ball'){                                   // a ball of wool that rolls away and comes back
+        const x=ballAt(A),turn=(x-141)/9.5;
+        if(x>143)for(let X=141;X<x-4;X+=.8)blob(out,X,135.2+Math.sin(X*.35)*.8,1,1,[196,58,84],null);
+        blob(out,x,127,9.8,9.8,(X,Y)=>{const c=Math.cos(turn),q=Math.sin(turn),u=X*c+Y*q,v=-X*q+Y*c;return Math.sin((u*u*.6+v)*13)>.72||Math.sin((v*v*.5-u)*12)>.86?[176,44,72]:Y<-.35?[250,128,146]:[232,88,112]},[96,24,44]);
+      }
+      if(P==='box'){                                    // drops over the cat, which then peeps out
+        const y0=(1-drop)*-150,top=95+y0,wob=boxUp(A)>.02&&boxUp(A)<.3?Math.sin(A*40)*.8:0,line=[92,58,32];
+        block(out,54+wob,top,142+wob,137+y0,(x,y)=>{x-=wob;const e=x<56||x>=140||y<top+2||y>=135+y0;if(e)return line;if(Math.abs(x-98)<6&&y<top+18)return[232,206,158];return y<top+7?[176,126,76]:x>126?[188,138,86]:[206,156,100]});
+        for(const d of[-1,1])block(out,30,top-2,166,top+14,(x,y)=>{const q=(x-wob-98)*d-43,h=y-top;if(q<0||q>17)return;const c=h-q*.5;return c<0||c>5.5?null:c<1.4||c>4.2||q>15.6?line:[222,176,120]});
+      }
+      return;
+    }
+    // Walk: the finished picture of this moment of the step; tail, nodding, ears and eyes are alive.
+    const creep=this.pose==='sneak'?smooth(0,.4,this.age):0;tall*=1-.12*creep;wide*=1+.03*creep;
+    const g=((this.gait%1)+1)%1,s0=cells[65+Math.floor(g*STEPS)%STEPS],bob=Math.sin(this.gait*12.566+.6)*1.1,sway=Math.sin(this.gait*6.283)*.012;
+    const lift=(x,y)=>[72+(x-72)*wide,GROUND-(GROUND-(y+bob+(x-72)*sway))*tall];
+    bendDraw(out,this.walkTail,this.walkSpine,lift(53,75),u=>this.tail.at(u)-1.05*creep*smooth(0,.35,u),14);
+    const s=this.shut<.03?s0:blink(s0,skin(s0,EYES.walk),EYES.walk,this.shut),n=this.nod.x,e=this.ear.x*5;
+    warp(out,s,all,(x,y)=>{x=72+(x-72)/wide;y=GROUND-(GROUND-y)/tall;const h=smooth(84,104,x)*(1-smooth(92,104,y));y-=n*h+6*creep*smooth(80,104,x)*(1-smooth(98,124,y));const w=(1-smooth(46,62,y))*smooth(98,106,x)*(1-smooth(116,122,x));return[x+e*w,y+Math.abs(e)*.3*w]});
+  }
+}
+// ---- The stage: both cats do the same thing
+const SCALE=1.25,FLOOR=242,modes=[['auto','자동'],['sit','앉기'],['walk','걷기'],['sleep','잠자기'],['groom','그루밍'],['pet','쓰다듬기'],['jump','점프'],['stretch','기지개'],['stalk','사냥놀이'],['loaf','식빵 굽기'],['knead','꾹꾹이'],['gaze','마우스 보기'],['eat','간식 먹기'],['tap','앞발 톡톡'],['doze','꾸벅꾸벅 졸기']],picks=[['sneak','살금살금'],['bug','나비 잡기'],['ball','실뭉치 놀이'],['box','상자 놀이'],['drink','우유 마시기']];let mode='auto';
+const canvas=id=>document.getElementById(id),pic=document.createElement('canvas');pic.width=W;pic.height=H;const pc=pic.getContext('2d'),shot=pc.createImageData(W,H),out=new Float32Array(W*H*4);
+const st={x:300,y:0,vx:0,vy:0,dir:1,pose:'sit',age:0,dist:0,left:2.5,ax:0,ay:0,grab:null};let cat;
+function set(p){if(st.pose!==p){st.pose=p;st.age=0}cat.to(p)}
+function live(dt){
+  const v0=st.vx,y0=st.vy;st.age+=dt;
+  if(st.grab){const k=1-Math.exp(-dt*28),nx=mix(st.x,st.grab.x,k),ny=mix(st.y,st.grab.y,k);st.vx=mix(st.vx,(nx-st.x)/dt,.35);st.vy=mix(st.vy,(ny-st.y)/dt,.35);st.x=nx;st.y=ny;set('held')}
+  else if(st.pose==='crouch'){st.vx=0;if(st.age>.24){st.vx=st.dir*150;st.vy=470;st.y=.01;set('air')}}
+  else if(st.pose==='stalk'&&st.y===0){st.vx=0;if(st.age>1.68){st.vx=st.dir*300;st.vy=300;st.y=.01;set('air')}}
+  else if(st.pose==='stretch'){st.vx=0;if(st.age>2.45){set('sit');st.left=1.2}}
+  else if(st.pose==='eat'){st.vx=0;if(st.age>3.3)st.petted=1.1,set('pet')}
+  else if(st.pose==='land'){st.vx=0;if(st.age>.3){set('sit');st.left=['jump','stalk'].includes(mode)?.8:1.4}}
+  else if(st.y>0||st.pose==='fall'){st.vy-=1500*dt;st.x+=st.vx*dt;st.y+=st.vy*dt;set(st.pose==='air'?'air':'fall');if(st.y<=0){st.y=0;const hit=clamp(-st.vy/900,0.15,1);st.vx=0;st.vy=0;set(hit>.3?'land':'sit');cat.squash.v=-4*hit;cat.tail.j.forEach((s,i)=>s.v+=hit*i*.9);st.left=1.6}}
+  else{
+    st.left-=dt;if(st.petted>0){st.petted-=dt;set('pet');if(st.petted<=0){set('sit');st.left=1}}
+    else if(['jump','stalk','stretch','eat'].includes(mode)){if(st.left<0)set(mode==='jump'?'crouch':mode);else set('sit')}else if(mode==='gaze')set('sit');else if(mode!=='auto')set(mode);
+    else if(st.left<0){const r=Math.random();const some=[['walk',.34],['groom',.1],['crouch',.08],['stalk',.1],['loaf',.1],['knead',.08],['doze',.1],['eat',.05],['tap',.05]];let p='sit',n=r;
+      if(st.pose==='sleep'||st.pose==='loaf'&&r<.5)p='stretch';else if(st.pose==='doze')p='sleep';else if(st.pose==='sit')for(const[q,w]of some){p=q;if((n-=w)<0)break}
+      set(p);st.left={walk:2.5+Math.random()*3,sleep:6,groom:4.4,loaf:5,knead:4,doze:6.7,tap:4.4}[p]??1.5+Math.random()*2.5;if(Math.random()<.3)st.dir*=-1}
+    if(st.x>860)st.dir=-1;if(st.x<100)st.dir=1;
+    const creeping=st.pose==='sneak',want=st.pose==='walk'||creeping?st.dir*(creeping?st.age%2.6>1.9?0:27:66)*SCALE*(mode==='auto'?smooth(0,.45,st.left):1):0;st.vx+=clamp(want-st.vx,-420*dt,420*dt);if(st.pose!=='walk'&&!creeping)st.vx=0;st.x+=st.vx*dt;st.dist+=Math.abs(st.vx)*dt/SCALE;
+  }
+  if(st.x<60){st.x=60;st.vx=Math.abs(st.vx)*.3}if(st.x>900){st.x=900;st.vx=-Math.abs(st.vx)*.3}
+  cat.rise=st.y>0?st.vy:0;cat.watch=null;
+  if(st.pose==='sit'&&st.mouse&&(mode==='gaze'||performance.now()-st.mouse.t<1500)){           // looks at the pointer, and turns to it
+    const dx=st.mouse.x-st.x,dy=st.mouse.y-95*SCALE;if(dx*st.dir<-45)st.dir*=-1;cat.watch=clamp(-Math.atan2(dy,Math.max(70,Math.abs(dx))),-.27,.17)}
+  st.ax=clamp((st.vx-v0)/dt,-9000,9000);cat.step(dt,st.vx/SCALE,st.ax*st.dir,0);
+}
+function put(ctx,image,ox,oy){ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,960,250);ctx.setTransform(SCALE*st.dir,0,0,SCALE,Math.round(st.x),FLOOR-st.y);ctx.imageSmoothingQuality='high';ctx.drawImage(image,-78-ox,-GROUND-oy)}
+function old(){const a=st.age;return{sit:Math.floor(a*4)%8,walk:8+Math.floor(st.dist/(157*.085))%8,sleep:24+Math.floor(a*3)%8,held:48+Math.floor(a*5)%8,fall:40+Math.floor(a*6)%3,groom:16+Math.floor(a*8)%8,pet:56+Math.floor(a*8)%8,crouch:32+Math.min(2,Math.floor(a*14)),stretch:Math.floor(a*4)%8,stalk:Math.floor(a*4)%8,loaf:Math.floor(a*4)%8,knead:Math.floor(a*4)%8,eat:16+Math.floor(a*8)%8,tap:Math.floor(a*4)%8,doze:Math.floor(a*4)%8,air:st.vy>0?36+Math.min(2,Math.floor(a*10)):40+Math.floor(a*6)%3,land:44+Math.min(3,Math.floor(a*16))}[st.pose]??Math.floor(a*4)%8}
+let images=[];
+function draw(){put(canvas('old').getContext('2d'),images[old()],0,0);cat.draw(out);for(let i=0;i<out.length;i+=4){const a=out[i+3];shot.data[i+3]=a;if(a>0)for(let c=0;c<3;c++)shot.data[i+c]=out[i+c]*255/a}pc.putImageData(shot,0,0);put(canvas('new').getContext('2d'),pic,OX,OY)}
+const img=new Image,clean=new Image;Promise.all([img,clean].map(i=>new Promise(f=>i.onload=f))).then(()=>{
+  for(let n=0;n<64;n++){const f=INFO.frames[n],k=document.createElement('canvas');k.width=k.height=C;const g=k.getContext('2d',{willReadFrequently:true});
+    const x=(f.clipX??f.x)-(n===34?4:0),w=n===33?150:f.clipWidth??INFO.cell; g.drawImage(img,x,f.top,w,f.clipBottom-f.top,n===34?0:Math.round(x-f.x),GROUND-(f.bottom-f.top),w,f.clipBottom-f.top);
+    images.push(k)}
+  for(let n=0;n<67+STEPS;n++){const k=document.createElement('canvas');k.width=k.height=C;const g=k.getContext('2d',{willReadFrequently:true});g.drawImage(clean,-(n%8)*C,-Math.floor(n/8)*C);
+    const d=g.getImageData(0,0,C,C).data,o=px();for(let i=0;i<d.length;i+=4){const a=d[i+3];o[i+3]=a;for(let c=0;c<3;c++)o[i+c]=d[i+c]*a/255}cells.push(o)}
+  cat=new Cat;let last=0;const frame=now=>{let dt=Math.min(.05,(now-last)/1000);last=now;while(!window.paused&&dt>1e-5){const s=Math.min(dt,1/240);live(s);dt-=s}if(!window.paused)draw();requestAnimationFrame(frame)};requestAnimationFrame(frame);
+});img.src=ATLAS;clean.src=CLEAN;
+[...modes,...picks].forEach(([id,name],i)=>{if(i===modes.length){const h=document.createElement('h2');h.textContent='놀이';canvas('modes').append(h)}const b=document.createElement('button');b.textContent=name;b.setAttribute('aria-pressed',id===mode);b.onclick=()=>{mode=id;st.left=0;[...b.parentNode.querySelectorAll('button')].forEach(c=>c.setAttribute('aria-pressed',c===b))};canvas('modes').append(b)});
+const n=canvas('new'),at=e=>{const r=n.getBoundingClientRect(),k=960/r.width;return{x:(e.clientX-r.left)*k,y:clamp(FLOOR-(e.clientY-r.top)*k-95*SCALE,0,72)}};
+n.onpointerdown=e=>{const p=at(e);if(Math.abs(p.x-st.x)<90){n.setPointerCapture(e.pointerId);st.press=[e.clientX,e.clientY]}};n.onpointermove=e=>{const r=n.getBoundingClientRect(),k=960/r.width;st.mouse={x:(e.clientX-r.left)*k,y:FLOOR-(e.clientY-r.top)*k,t:performance.now()};if(st.press&&Math.hypot(e.clientX-st.press[0],e.clientY-st.press[1])>5||st.grab){st.press=null;st.petted=0;st.grab=at(e)}};n.onpointerup=n.onpointercancel=()=>{if(st.press){st.press=null;if(st.y===0)st.petted=2.6}if(st.grab){st.grab=null;st.y=Math.max(st.y,.01);st.vx=clamp(st.vx,-600,600);st.vy=clamp(st.vy,-600,600)}};
+</script></html>

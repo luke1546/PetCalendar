@@ -1,5 +1,7 @@
-﻿/artifacts/
+/artifacts/
 /dist/
 *.user
 *.log
 .env
+/rust/target/
+/rust/cat/demo.html

@@ -5,6 +5,7 @@ use super::art::Frame;
 use super::layer::Picture;
 use super::motion::{Motion, Pose, Random};
 use crate::canvas::Rect;
+use std::arch::x86_64::*;
 use std::cell::RefCell;
 use std::f32::consts::PI;
 
@@ -125,8 +126,74 @@ fn dot(p: u32) -> Dot {
 fn put_back(d: Dot) -> u32 {
     u32::from_be_bytes(d.map(|v| (v + 0.5) as u8))
 }
+/// `f32::floor`, which would be a call for every pixel.
+#[inline]
+fn floor(v: f32) -> i32 {
+    let i = v as i32;
+    i - i32::from(i as f32 > v)
+}
+/// Four pixels, each with its part, together.
+#[inline]
+fn blend(upper: [u32; 2], lower: [u32; 2], part: [f32; 4]) -> Dot {
+    // SSE2 is there on every x64 computer.
+    unsafe {
+        let none = _mm_setzero_si128();
+        let two = |p: [u32; 2]| _mm_unpacklo_epi8(_mm_cvtsi64_si128(i64::from(p[0]) | i64::from(p[1]) << 32), none);
+        let (upper, lower) = (two(upper), two(lower));
+        let times = |four: __m128i, part: f32| _mm_mul_ps(_mm_cvtepi32_ps(four), _mm_set1_ps(part));
+        let a = times(_mm_unpacklo_epi16(upper, none), part[0]);
+        let b = _mm_add_ps(a, times(_mm_unpackhi_epi16(upper, none), part[1]));
+        let c = _mm_add_ps(b, times(_mm_unpacklo_epi16(lower, none), part[2]));
+        let sum = _mm_add_ps(c, times(_mm_unpackhi_epi16(lower, none), part[3]));
+        let mut dot = [0.0; 4];
+        // Blue comes first in a pixel, and last in a dot.
+        _mm_storeu_ps(dot.as_mut_ptr(), _mm_shuffle_ps::<0b00_01_10_11>(sum, sum));
+        dot
+    }
+}
+
+/// Lays a color over another.
+#[inline]
+fn put_over(to: &mut Dot, c: Dot) {
+    if c[0] > 254.99 {
+        *to = c;
+        return;
+    }
+    let rest = 1.0 - c[0] * (1.0 / 255.0);
+    for i in 0..4 {
+        to[i] = c[i] + to[i] * rest;
+    }
+}
 
 impl Frame {
+    /// As `sample`, for a place that is known to have four pixels around it.
+    #[inline]
+    fn inner(&self, x: f32, y: f32) -> Option<Dot> {
+        let (ix, iy) = (x as i32, y as i32);
+        let i = ((iy - self.area.y) * self.area.w + ix - self.area.x) as usize;
+        let four = self.pixels.get(i..i + self.area.w as usize + 2)?;
+        let (upper, lower) = ([four[0], four[1]], [four[four.len() - 2], four[four.len() - 1]]);
+        if upper == lower && upper[0] == upper[1] {
+            return (upper[0] >> 24 > 1).then(|| dot(upper[0]));
+        }
+        let (fx, fy) = (x - ix as f32, y - iy as f32);
+        let sum = blend(upper, lower, [(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy]);
+        (sum[0] > 1.0).then_some(sum)
+    }
+    /// Whether there is nothing between four places and right beside them.
+    fn empty(&self, places: [Point; 4]) -> bool {
+        let edge = |pick: fn(&Point) -> f32, better: fn(f32, f32) -> f32| places.iter().map(pick).reduce(better).unwrap_or(0.0);
+        let a = self.area;
+        let left = (floor(edge(|p| p.0, f32::min)) - 1).max(a.x);
+        let right = (floor(edge(|p| p.0, f32::max)) + 3).min(a.right());
+        let top = (floor(edge(|p| p.1, f32::min)) - 1).max(a.y);
+        let bottom = (floor(edge(|p| p.1, f32::max)) + 3).min(a.bottom());
+        left >= right
+            || (top..bottom).all(|y| {
+                let row = ((y - a.y) * a.w - a.x) as isize;
+                self.pixels[(row + left as isize) as usize..(row + right as isize) as usize].iter().all(|p| *p == 0)
+            })
+    }
     fn at(&self, x: i32, y: i32) -> u32 {
         let a = self.area;
         if x < a.x || y < a.y || x >= a.right() || y >= a.bottom() {
@@ -137,30 +204,23 @@ impl Frame {
     /// The color between four pixels; None where it is empty.
     #[inline]
     fn sample(&self, x: f32, y: f32) -> Option<Dot> {
-        let (left, top) = (x.floor(), y.floor());
-        let (ix, iy) = (left as i32, top as i32);
+        let (ix, iy) = (floor(x), floor(y));
         let a = self.area;
         if ix < a.x - 1 || iy < a.y - 1 || ix >= a.right() || iy >= a.bottom() {
             return None;
         }
-        let four = if ix >= a.x && iy >= a.y && ix + 1 < a.right() && iy + 1 < a.bottom() {
+        let (upper, lower) = if ix >= a.x && iy >= a.y && ix + 1 < a.right() && iy + 1 < a.bottom() {
             let i = ((iy - a.y) * a.w + ix - a.x) as usize;
             let (upper, lower) = (&self.pixels[i..i + 2], &self.pixels[i + a.w as usize..][..2]);
-            [upper[0], upper[1], lower[0], lower[1]]
+            ([upper[0], upper[1]], [lower[0], lower[1]])
         } else {
-            [self.at(ix, iy), self.at(ix + 1, iy), self.at(ix, iy + 1), self.at(ix + 1, iy + 1)]
+            ([self.at(ix, iy), self.at(ix + 1, iy)], [self.at(ix, iy + 1), self.at(ix + 1, iy + 1)])
         };
-        if four == [0; 4] {
+        if upper[0] | upper[1] | lower[0] | lower[1] == 0 {
             return None;
         }
-        let (fx, fy) = (x - left, y - top);
-        let part = [(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy];
-        let mut sum = [0.0; 4];
-        for (p, part) in four.into_iter().zip(part) {
-            for (sum, v) in sum.iter_mut().zip(dot(p)) {
-                *sum += v * part;
-            }
-        }
+        let (fx, fy) = (x - ix as f32, y - iy as f32);
+        let sum = blend(upper, lower, [(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy]);
         (sum[0] > 1.0).then_some(sum)
     }
     /// The part of a drawing where `keep` is true.
@@ -219,24 +279,108 @@ pub fn parts(drawings: &mut Vec<Frame>) {
 }
 
 // ---- Drawing ----
-struct Paper(Vec<Dot>);
+struct Paper {
+    dots: Vec<Dot>,
+    /// Where something was drawn in every row: from, and until.
+    used: Vec<(usize, usize)>,
+    /// How far from even a small square may be, in pixels of the drawing. Less than nothing asks for every point.
+    even: f32,
+}
+const UNUSED: (usize, usize) = (W, 0);
+/// The side of the squares things are drawn in.
+const SIDE: i32 = 4;
 
 impl Paper {
+    fn new() -> Paper {
+        Paper { dots: vec![[0.0; 4]; W * H], used: vec![UNUSED; H], even: 0.01 }
+    }
+    fn clear(&mut self) {
+        for (row, used) in self.dots.chunks_exact_mut(W).zip(&mut self.used) {
+            if used.0 < used.1 {
+                row[used.0..used.1].fill([0.0; 4]);
+            }
+            *used = UNUSED;
+        }
+    }
+    #[inline]
     fn over(&mut self, x: i32, y: i32, c: Dot) {
         let (x, y) = (x + OX, y + OY);
         if x < 0 || y < 0 || x >= W as i32 || y >= H as i32 {
             return;
         }
-        let to = &mut self.0[y as usize * W + x as usize];
-        let rest = 1.0 - c[0] / 255.0;
-        for (to, c) in to.iter_mut().zip(c) {
-            *to = c + *to * rest;
-        }
+        let (x, y) = (x as usize, y as usize);
+        let used = &mut self.used[y];
+        *used = (used.0.min(x), used.1.max(x + 1));
+        put_over(&mut self.dots[y * W + x], c);
     }
     /// Draws within left, top, right and bottom. `back` tells where a drawn point comes from.
     fn warp(&mut self, from: &Frame, [left, top, right, bottom]: [i32; 4], back: impl Fn(f32, f32) -> Point) {
-        for y in top.max(-OY)..bottom.min(H as i32 - OY) {
-            for x in left.max(-OX)..right.min(W as i32 - OX) {
+        let area = [left.max(-OX), top.max(-OY), right.min(W as i32 - OX), bottom.min(H as i32 - OY)];
+        let across = (area[2] - area[0] + SIDE - 1) / SIDE;
+        let row = |y: i32| (0..=across).map(move |i| (area[0] + i * SIDE, y));
+        let place = |(x, y): (i32, i32)| back(x as f32, y as f32);
+        let mut above: Vec<Point> = row(area[1]).map(place).collect();
+        for y in (area[1]..area[3]).step_by(SIDE as usize) {
+            let below: Vec<Point> = row(y + SIDE).map(place).collect();
+            for (i, (a, b)) in above.windows(2).zip(below.windows(2)).enumerate() {
+                self.square(from, (area[0] + i as i32 * SIDE, y), area, [a[0], a[1], b[0], b[1]], &back);
+            }
+            above = below;
+        }
+    }
+    /// One small square of a drawing. Where its corners and its middle come from is mostly enough to know
+    /// the rest; where it is not, every point is asked for.
+    #[inline]
+    fn square(&mut self, from: &Frame, (left, top): (i32, i32), area: [i32; 4], corners: [Point; 4], back: impl Fn(f32, f32) -> Point) {
+        const PART: f32 = 1.0 / SIDE as f32;
+        let (right, bottom) = ((left + SIDE).min(area[2]), (top + SIDE).min(area[3]));
+        let [a, b, c, d] = corners;
+        // Not the middle: a curve that bends one way and then the other is right there by chance.
+        let probe = back(left as f32 + 1.0, top as f32 + 1.0);
+        let off = |a: f32, b: f32, c: f32, d: f32, at: f32| (mix(mix(a, b, PART), mix(c, d, PART), PART) - at).abs();
+        if off(a.0, b.0, c.0, d.0, probe.0) > self.even || off(a.1, b.1, c.1, d.1, probe.1) > self.even {
+            return self.points(from, (left, top), area, back);
+        }
+        let (least, most) =
+            (|a: f32, b: f32, c: f32, d: f32| a.min(b).min(c.min(d)), |a: f32, b: f32, c: f32, d: f32| a.max(b).max(c.max(d)));
+        let whole = from.area;
+        if most(a.0, b.0, c.0, d.0) < whole.x as f32 - 1.0
+            || most(a.1, b.1, c.1, d.1) < whole.y as f32 - 1.0
+            || least(a.0, b.0, c.0, d.0) > whole.right() as f32
+            || least(a.1, b.1, c.1, d.1) > whole.bottom() as f32
+        {
+            return;
+        }
+        // Far enough from its edges nothing has to be looked at twice.
+        let inside = least(a.0, b.0, c.0, d.0) > whole.x as f32 + 0.1
+            && least(a.1, b.1, c.1, d.1) > whole.y as f32 + 0.1
+            && most(a.0, b.0, c.0, d.0) < whole.right() as f32 - 1.1
+            && most(a.1, b.1, c.1, d.1) < whole.bottom() as f32 - 1.1;
+        for y in top..bottom {
+            let v = (y - top) as f32 * PART;
+            let (start, end) = ((mix(a.0, c.0, v), mix(a.1, c.1, v)), (mix(b.0, d.0, v), mix(b.1, d.1, v)));
+            let step = ((end.0 - start.0) * PART, (end.1 - start.1) * PART);
+            let place = (y + OY) as usize;
+            let to = &mut self.dots[place * W + (left + OX) as usize..][..(right - left) as usize];
+            let (mut first, mut last) = (to.len(), 0);
+            for (i, to) in to.iter_mut().enumerate() {
+                let (x, y) = (start.0 + step.0 * i as f32, start.1 + step.1 * i as f32);
+                if let Some(c) = if inside { from.inner(x, y) } else { from.sample(x, y) } {
+                    put_over(to, c);
+                    (first, last) = (first.min(i), i + 1);
+                }
+            }
+            if last > 0 {
+                let (used, left) = (&mut self.used[place], (left + OX) as usize);
+                *used = (used.0.min(left + first), used.1.max(left + last));
+            }
+        }
+    }
+    /// A small square, point by point.
+    #[inline]
+    fn points(&mut self, from: &Frame, (left, top): (i32, i32), area: [i32; 4], back: impl Fn(f32, f32) -> Point) {
+        for y in top..(top + SIDE).min(area[3]) {
+            for x in left..(left + SIDE).min(area[2]) {
                 let (sx, sy) = back(x as f32, y as f32);
                 if let Some(c) = from.sample(sx, sy) {
                     self.over(x, y, c);
@@ -255,56 +399,72 @@ impl Paper {
             (edge(|p| p.1, -1e9, f32::max) + reach).ceil() as i32,
         ];
         let last = line.angles.len() - 1;
-        // How far a point is from one piece, squared, and where along it. The first and the last go on forever.
-        let near = |i: usize, x: f32, y: f32| {
-            let (a, b) = (new.points[i], new.points[i + 1]);
-            let d = (b.0 - a.0, b.1 - a.1);
-            let mut t = ((x - a.0) * d.0 + (y - a.1) * d.1) / (line.step * line.step);
-            if i > 0 {
-                t = t.max(0.0);
-            }
-            if i < last {
-                t = t.min(1.0);
-            }
-            ((a.0 + d.0 * t - x).powi(2) + (a.1 + d.1 * t - y).powi(2), t)
-        };
-        let source = |x: f32, y: f32, pieces: &[(usize, f32)]| {
-            let (mut best, mut part, mut along) = (1e9, 0, 0.0);
-            for (i, _) in pieces {
-                let (far, t) = near(*i, x, y);
-                if far < best {
-                    (best, part, along) = (far, *i, t);
+        let pieces: Vec<Piece> = (0..=last).map(|i| Piece::new(i, last, line.step, &old, &new)).collect();
+        let over = reach / line.step;
+        // The nearest of some pieces: how far, which, and where along it.
+        let nearest = |some: std::ops::Range<usize>, x: f32, y: f32| {
+            let mut best = (f32::MAX, some.start, 0.0);
+            for (i, piece) in pieces[some.clone()].iter().enumerate() {
+                let (far, t) = piece.near(x, y);
+                if far < best.0 {
+                    best = (far, some.start + i, t);
                 }
             }
-            if best > reach * reach || along < -reach / line.step || along > 1.0 + reach / line.step {
-                return (-9.0, -9.0);
-            }
-            let place = |l: &Laid| {
-                let (a, b, c) = (l.points[part], l.points[part + 1], along.clamp(0.0, 1.0));
-                ((mix(a.0, b.0, along), mix(a.1, b.1, along)), mix(l.turns[part], l.turns[part + 1], c).sin_cos())
-            };
-            let ((nx, ny), (sin, cos)) = place(&new);
-            let beside = -(x - nx) * sin + (y - ny) * cos;
-            let ((ox, oy), (sin, cos)) = place(&old);
-            (ox - sin * beside, oy + cos * beside)
+            best
         };
-        // Square by square, looking only at the pieces that can be the nearest somewhere in it.
-        const SIDE: i32 = 8;
-        let half = SIDE as f32 / 2.0;
-        let corner = half * 1.42 + 0.1;
-        let mut pieces: Vec<(usize, f32)> = Vec::with_capacity(last + 1);
-        for top in (area[1]..area[3]).step_by(SIDE as usize) {
-            for left in (area[0]..area[2]).step_by(SIDE as usize) {
-                let (x, y) = (left as f32 + half, top as f32 + half);
-                pieces.clear();
-                pieces.extend((0..=last).map(|i| (i, near(i, x, y).0.sqrt())));
-                let nearest = pieces.iter().fold(f32::MAX, |n, p| n.min(p.1));
-                if nearest > reach + corner {
+        let reached = |n: &(f32, usize, f32)| n.0 <= reach * reach && n.2 >= -over && n.2 <= 1.0 + over;
+        // So many pieces a small square can lie beside where the line is not bent much.
+        let together = (SIDE as f32 * 1.42 / line.step) as usize;
+        // Large squares first, looking only at the pieces that can be the nearest somewhere in them.
+        const LARGE: i32 = 8;
+        const NODES: usize = (LARGE / SIDE) as usize + 1;
+        let mut apart = vec![0.0; pieces.len()];
+        let (half, corner) = (LARGE as f32 / 2.0, LARGE as f32 * 0.71 + 0.1);
+        for top in (area[1]..area[3]).step_by(LARGE as usize) {
+            for left in (area[0]..area[2]).step_by(LARGE as usize) {
+                for (far, piece) in apart.iter_mut().zip(&pieces) {
+                    *far = piece.near(left as f32 + half, top as f32 + half).0;
+                }
+                let far = apart.iter().copied().fold(f32::MAX, f32::min).sqrt();
+                if far > reach + corner {
                     continue;
                 }
-                pieces.retain(|p| p.1 <= nearest + 2.0 * corner);
-                let square = [left, top, (left + SIDE).min(area[2]), (top + SIDE).min(area[3])];
-                self.warp(from, square, |x, y| source(x, y, &pieces));
+                let most = (far + 2.0 * corner).powi(2);
+                let first = apart.iter().position(|far| *far <= most).unwrap_or(0);
+                let end = apart.iter().rposition(|far| *far <= most).unwrap_or(last) + 1;
+                let node = |i: usize| ((left + (i % NODES) as i32 * SIDE) as f32, (top + (i / NODES) as i32 * SIDE) as f32);
+                let nodes: [_; NODES * NODES] = std::array::from_fn(|i| nearest(first..end, node(i).0, node(i).1));
+                for i in (0..NODES * (NODES - 1)).filter(|i| i % NODES < NODES - 1) {
+                    let four = [i, i + 1, i + NODES, i + NODES + 1];
+                    let near = four.map(|i| nodes[i]);
+                    // Too far away for any point in it.
+                    if near.iter().all(|n| n.0 > (reach + SIDE as f32 * 1.42).powi(2)) {
+                        continue;
+                    }
+                    let (low, high) = near.iter().fold((last, 0), |a, n| (a.0.min(n.1), a.1.max(n.1)));
+                    let back = |some: std::ops::Range<usize>, x: f32, y: f32| {
+                        let n = nearest(some, x, y);
+                        if reached(&n) {
+                            pieces[n.1].back(x, y, n.2)
+                        } else {
+                            (-9.0, -9.0)
+                        }
+                    };
+                    let place = (node(i).0 as i32, node(i).1 as i32);
+                    // Where two parts of the line meet that are not neighbors, one point says nothing about the next.
+                    if high - low <= together && self.even >= 0.0 {
+                        let corners = std::array::from_fn(|c| pieces[near[c].1].back(node(four[c]).0, node(four[c]).1, near[c].2));
+                        if from.empty(corners) {
+                            continue;
+                        }
+                        if near.iter().all(reached) {
+                            let some = low.saturating_sub(1).max(first)..(high + 2).min(end);
+                            self.square(from, place, area, corners, |x, y| back(some.clone(), x, y));
+                            continue;
+                        }
+                    }
+                    self.points(from, place, area, |x, y| back(first..end, x, y));
+                }
             }
         }
     }
@@ -440,6 +600,64 @@ struct Spine {
 struct Laid {
     points: Vec<Point>,
     turns: Vec<f32>,
+}
+/// A piece as it lies somewhere: where it starts, where it goes, its direction in the middle, and how
+/// much that changes from one end to the other.
+struct Lie {
+    from: Point,
+    to: Point,
+    sin: f32,
+    cos: f32,
+    turn: f32,
+}
+impl Lie {
+    fn new(line: &Laid, i: usize) -> Lie {
+        let (a, b, turns) = (line.points[i], line.points[i + 1], [line.turns[i], line.turns[i + 1]]);
+        let (sin, cos) = ((turns[0] + turns[1]) / 2.0).sin_cos();
+        Lie { from: a, to: (b.0 - a.0, b.1 - a.1), sin, cos, turn: turns[1] - turns[0] }
+    }
+    /// The place so far along, and the sine and cosine of the direction there.
+    #[inline]
+    fn at(&self, along: f32) -> (Point, (f32, f32)) {
+        // Less than half a turn's change is small enough for the first terms of the series.
+        let d = (along.clamp(0.0, 1.0) - 0.5) * self.turn;
+        let q = d * d;
+        let (s, c) = (d * (1.0 - q / 6.0 * (1.0 - q / 20.0)), 1.0 - q / 2.0 * (1.0 - q / 12.0));
+        let place = (self.from.0 + self.to.0 * along, self.from.1 + self.to.1 * along);
+        (place, (self.sin * c + self.cos * s, self.cos * c - self.sin * s))
+    }
+}
+/// A piece of a bent line, as it was drawn and as it is now.
+struct Piece {
+    old: Lie,
+    new: Lie,
+    /// Parts of its length for a pixel along it.
+    scale: Point,
+    /// The first and the last go on forever.
+    ends: (f32, f32),
+}
+impl Piece {
+    fn new(i: usize, last: usize, step: f32, old: &Laid, new: &Laid) -> Piece {
+        let (old, new) = (Lie::new(old, i), Lie::new(new, i));
+        let scale = (new.to.0 / (step * step), new.to.1 / (step * step));
+        Piece { old, new, scale, ends: (if i > 0 { 0.0 } else { f32::MIN }, if i < last { 1.0 } else { f32::MAX }) }
+    }
+    /// How far a point is from it, squared, and where along it.
+    #[inline]
+    fn near(&self, x: f32, y: f32) -> (f32, f32) {
+        let (dx, dy) = (x - self.new.from.0, y - self.new.from.1);
+        let t = (dx * self.scale.0 + dy * self.scale.1).max(self.ends.0).min(self.ends.1);
+        let (u, v) = (self.new.to.0 * t - dx, self.new.to.1 * t - dy);
+        (u * u + v * v, t)
+    }
+    /// Where a point beside it was before.
+    #[inline]
+    fn back(&self, x: f32, y: f32, along: f32) -> Point {
+        let ((nx, ny), (sin, cos)) = self.new.at(along);
+        let beside = (y - ny) * cos - (x - nx) * sin;
+        let ((ox, oy), (sin, cos)) = self.old.at(along);
+        (ox - sin * beside, oy + cos * beside)
+    }
 }
 
 impl Spine {
@@ -767,14 +985,14 @@ impl Rig {
     /// Draws it into a picture that belongs at the returned distance from its place.
     pub fn draw(&self, drawings: &[Frame], direction: i32, picture: Option<Picture>) -> (Picture, (i32, i32)) {
         thread_local! {
-            static PAPER: RefCell<Paper> = RefCell::new(Paper(vec![[0.0; 4]; W * H]));
+            static PAPER: RefCell<Paper> = RefCell::new(Paper::new());
         }
         let (w, h) = ((W as f32 * self.k / 2.0).ceil() as i32 * 2, (H as f32 * self.k).ceil() as i32);
         let mut picture = picture.filter(|p| (p.w, p.h) == (w, h)).unwrap_or_else(|| Picture::new(w, h));
         PAPER.with_borrow_mut(|paper| {
-            paper.0.fill([0.0; 4]);
+            paper.clear();
             self.paint(paper, drawings);
-            shrink(&paper.0, picture.pixels(), (w as usize, h as usize), self.k, direction < 0);
+            shrink(paper, picture.pixels(), (w as usize, h as usize), self.k, direction < 0);
         });
         (picture, (-w / 2, -((GROUND + OY as f32) * self.k).round() as i32))
     }
@@ -1085,59 +1303,129 @@ impl Frame {
 }
 
 /// For each pixel of a smaller or larger row the pixels it is made of: the first, and the part of each.
-fn weights(count: usize, limit: usize, back: impl Fn(f32) -> f32, k: f32) -> Vec<(usize, Vec<f32>)> {
-    // Averages while it gets smaller; goes from one to the next while it gets larger.
-    let half = (0.5 / k).max(0.5);
-    let one = |i: usize| {
-        let center = back(i as f32 + 0.5);
-        let (from, to) = (center - half, center + half);
-        let first = from.floor().max(0.0) as usize;
-        let last = (to.ceil().max(0.0) as usize).min(limit);
-        let mut parts: Vec<f32> =
-            (first..last.max(first)).map(|s| ((s as f32 + 1.0).min(to) - (s as f32).max(from)).max(0.0) / (2.0 * half)).collect();
-        parts.truncate(limit.saturating_sub(first));
-        (first.min(limit), parts)
-    };
-    (0..count).map(one).collect()
+struct Weights {
+    each: Vec<(usize, std::ops::Range<usize>)>,
+    parts: Vec<f32>,
+}
+impl Weights {
+    fn new(count: usize, limit: usize, back: impl Fn(f32) -> f32, k: f32) -> Weights {
+        // Averages while it gets smaller; goes from one to the next while it gets larger.
+        let half = (0.5 / k).max(0.5);
+        let mut all = Weights { each: Vec::with_capacity(count), parts: Vec::new() };
+        for i in 0..count {
+            let center = back(i as f32 + 0.5);
+            let (from, to) = (center - half, center + half);
+            let first = (from.floor().max(0.0) as usize).min(limit);
+            let last = (to.ceil().max(0.0) as usize).min(limit);
+            let start = all.parts.len();
+            all.parts.extend((first..last.max(first)).map(|s| ((s as f32 + 1.0).min(to) - (s as f32).max(from)).max(0.0) / (2.0 * half)));
+            all.each.push((first, start..all.parts.len()));
+        }
+        all
+    }
+    fn of(&self, i: usize) -> (usize, &[f32]) {
+        let (first, parts) = &self.each[i];
+        (*first, &self.parts[parts.clone()])
+    }
+}
+/// What it takes to bring the paper to one size, which stays the same from picture to picture.
+struct Scale {
+    size: (usize, usize),
+    k: f32,
+    mirrored: bool,
+    across: Weights,
+    down: Weights,
+}
+#[inline]
+fn add(to: &mut Dot, from: &Dot, part: f32) {
+    for i in 0..4 {
+        to[i] += from[i] * part;
+    }
 }
 
 /// Brings the paper to the size of the screen, looking left when `mirrored`.
-fn shrink(from: &[Dot], to: &mut [u32], (w, h): (usize, usize), k: f32, mirrored: bool) {
-    let half = w as f32 / 2.0;
-    let across = weights(w, W, |x| MIDDLE + if mirrored { half - x } else { x - half } / k, k);
-    let down = weights(h, H, |y| y / k, k);
-    let empty = |row: &[Dot]| row.iter().all(|d| d[0] == 0.0);
-    // First every row by itself, then the rows together.
-    let rows: Vec<Option<Vec<Dot>>> = from
-        .chunks_exact(W)
-        .map(|row| {
-            (!empty(row)).then(|| {
-                let sum = |(first, parts): &(usize, Vec<f32>)| {
-                    let mut sum = [0.0; 4];
-                    for (d, part) in row[*first..].iter().zip(parts) {
-                        sum.iter_mut().zip(d).for_each(|(s, v)| *s += v * part);
-                    }
-                    sum
-                };
-                across.iter().map(sum).collect()
-            })
-        })
-        .collect();
-    for ((first, parts), line) in down.iter().zip(to.chunks_exact_mut(w)) {
-        let used: Vec<(&Vec<Dot>, f32)> =
-            rows[*first..].iter().zip(parts).filter_map(|(row, part)| row.as_ref().map(|r| (r, *part))).collect();
-        if used.is_empty() {
-            line.fill(0);
-            continue;
-        }
-        for (x, to) in line.iter_mut().enumerate() {
-            let mut sum = [0.0; 4];
-            for (row, part) in &used {
-                sum.iter_mut().zip(row[x]).for_each(|(s, v)| *s += v * part);
+fn shrink(from: &Paper, to: &mut [u32], (w, h): (usize, usize), k: f32, mirrored: bool) {
+    #[derive(Default)]
+    struct Desk {
+        scales: Vec<Scale>,
+        rows: Vec<Dot>,
+        line: Vec<Dot>,
+    }
+    thread_local! {
+        static DESK: RefCell<Desk> = RefCell::default();
+    }
+    DESK.with_borrow_mut(|desk| {
+        let known = desk.scales.iter().position(|s| s.size == (w, h) && s.k == k && s.mirrored == mirrored);
+        let scale = known.unwrap_or_else(|| {
+            let half = w as f32 / 2.0;
+            // Pets on a few monitors, looking both ways.
+            if desk.scales.len() >= 8 {
+                desk.scales.remove(0);
             }
-            let alpha = sum[0].min(255.0);
-            *to = if alpha < 1.0 { 0 } else { put_back(sum.map(|v| v.min(alpha))) };
+            desk.scales.push(Scale {
+                size: (w, h),
+                k,
+                mirrored,
+                across: Weights::new(w, W, |x| MIDDLE + if mirrored { half - x } else { x - half } / k, k),
+                down: Weights::new(h, H, |y| y / k, k),
+            });
+            desk.scales.len() - 1
+        });
+        let Desk { scales, rows, line } = desk;
+        let Scale { across, down, .. } = &scales[scale];
+        rows.resize(rows.len().max(w * H), [0.0; 4]);
+        line.resize(line.len().max(w), [0.0; 4]);
+        // First every row by itself, then the rows together. Only what was drawn on counts.
+        let mut spans = [(w, 0); H];
+        for (y, (used, span)) in from.used.iter().zip(&mut spans).enumerate().filter(|(_, (used, _))| used.0 < used.1) {
+            let (dots, row) = (&from.dots[y * W..][..W], &mut rows[y * w..][..w]);
+            for (x, to) in row.iter_mut().enumerate() {
+                let (first, parts) = across.of(x);
+                if first >= used.1 || first + parts.len() <= used.0 {
+                    continue;
+                }
+                let mut sum = [0.0; 4];
+                dots[first..].iter().zip(parts).for_each(|(d, part)| add(&mut sum, d, *part));
+                // One without a break: a row is looked through from one side to the other.
+                if span.0 >= span.1 {
+                    span.0 = x;
+                }
+                (*to, span.1) = (sum, x + 1);
+            }
         }
+        for (y, to) in to.chunks_exact_mut(w).enumerate() {
+            let (first, parts) = down.of(y);
+            let spans = &spans[first..first + parts.len()];
+            let (left, right) = spans.iter().filter(|s| s.0 < s.1).fold((w, 0), |a, s| (a.0.min(s.0), a.1.max(s.1)));
+            if left >= right {
+                to.fill(0);
+                continue;
+            }
+            line[left..right].fill([0.0; 4]);
+            for ((i, part), span) in parts.iter().enumerate().zip(spans).filter(|(_, s)| s.0 < s.1) {
+                let row = &rows[(first + i) * w..][..w];
+                line[span.0..span.1].iter_mut().zip(&row[span.0..span.1]).for_each(|(sum, d)| add(sum, d, *part));
+            }
+            to[..left].fill(0);
+            to[right..].fill(0);
+            for (to, sum) in to[left..right].iter_mut().zip(&line[left..right]) {
+                *to = pixel(sum);
+            }
+        }
+    });
+}
+/// A pixel for the screen; no color of it is more than its alpha.
+#[inline]
+fn pixel(d: &Dot) -> u32 {
+    let alpha = d[0].min(255.0);
+    if alpha < 1.0 {
+        return 0;
+    }
+    unsafe {
+        let d = _mm_min_ps(_mm_loadu_ps(d.as_ptr()), _mm_set1_ps(alpha));
+        let whole = _mm_cvttps_epi32(_mm_add_ps(_mm_shuffle_ps::<0b00_01_10_11>(d, d), _mm_set1_ps(0.5)));
+        let words = _mm_packs_epi32(whole, whole);
+        _mm_cvtsi128_si32(_mm_packus_epi16(words, words)) as u32
     }
 }
 
@@ -1283,5 +1571,33 @@ mod tests {
         assert!(rig.notice(&m, (380, 1000)));
         assert!(!rig.notice(&m, (640, 1000)) && rig.watch.is_some());
         assert!(!rig.notice(&m, (1800, 100)) && rig.watch.is_none());
+    }
+
+    /// Drawing in small squares is a shortcut, which must not be seen.
+    #[test]
+    fn squares_look_like_point_by_point() {
+        let drawings = cat_sprites(&palettes("cat")[0]).unwrap().frames;
+        let (k, mut quick, mut exact) = (1.0, Paper::new(), Paper::new());
+        exact.even = -1.0;
+        for pose in ALL {
+            let (mut rig, mut m) = (Rig::new(5), standing(f64::from(SHARE)));
+            let (mut off, mut all) = (0, 0);
+            for i in 0..40 {
+                (m.pose, m.vy) = (pose, if pose == Pose::Rise { -300.0 } else { 200.0 });
+                m.vx = if walks(pose) { 60.0 } else { 0.0 };
+                m.x = 500.0 + if pose == Pose::Held { (f64::from(i) * 0.4).sin() * 80.0 } else { 0.0 };
+                rig.step(&m, 0.21, k);
+                for paper in [&mut quick, &mut exact] {
+                    paper.clear();
+                    rig.paint(paper, &drawings);
+                }
+                for (a, b) in quick.dots.iter().zip(&exact.dots).filter(|(a, b)| a[0].max(b[0]) > 0.0) {
+                    all += 1;
+                    off += usize::from(a.iter().zip(b).any(|(a, b)| (a - b).abs() > 8.0));
+                }
+            }
+            println!("{pose:?}: {off} of {all}");
+            assert!(off * 2000 <= all, "{pose:?}: {off} of {all} pixels are different");
+        }
     }
 }

@@ -4,7 +4,7 @@
 
 5.0.0부터 프로그램 전체를 Rust로 다시 만들었습니다. .NET이나 웹 엔진 없이 실행 파일 하나로 가볍고 빠르게 열립니다. 4.x에서 업데이트해도 일정·할 일·설정·펫이 그대로 이어집니다.
 
-[최신 설치 파일 다운로드](https://github.com/luke1546/PetCalendar/releases/latest) · **v5.0.1**
+[최신 설치 파일 다운로드](https://github.com/luke1546/PetCalendar/releases/latest) · **v5.0.2**
 
 설치 없이 쓰고 싶다면 릴리스의 `PetCalendar-Portable-<버전>.exe` 하나만 받아 실행하세요. 일정은 설치판과 같은 위치에 저장됩니다.
 

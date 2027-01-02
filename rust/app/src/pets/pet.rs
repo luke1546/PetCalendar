@@ -52,7 +52,7 @@ pub struct Pet {
     pub dpi: f64,
     /// Where on the floor it is put, as a part of the width.
     place: f64,
-    /// What moves the cat; the others have a picture for every moment.
+    /// What moves the cat and the squirrel; the others have a picture for every moment.
     rig: Option<Rig>,
     sprites: Option<Arc<Sprites>>,
     picture: Option<Picture>,
@@ -85,7 +85,7 @@ impl Pet {
             menu: false,
             dpi: 1.0,
             place,
-            rig: kind.lively().then(|| Rig::new(id as u64 ^ 77)),
+            rig: kind.lively().then(|| Rig::new(id as u64 ^ 77, kind.id)),
             sprites: None,
             picture: None,
             drawn: None,
@@ -188,7 +188,7 @@ impl Pet {
         }
         self.live(dt, now, rest, pointer);
         if let Some(rig) = &mut self.rig {
-            rig.step(&self.m, dt, self.m.size as f32 / cat::SHARE);
+            rig.step(&self.m, dt, rig.scale(self.m.size));
             if rig.notice(&self.m, pointer) {
                 self.m.turn();
             }
@@ -339,8 +339,8 @@ impl Pet {
         if self.tag.as_ref().is_some_and(|t| (t.s - self.dpi).abs() > 0.01) {
             self.retag();
         }
-        let head = if self.rig.is_some() {
-            self.m.y.round() as i32 - Rig::height(self.m.size as f32 / cat::SHARE)
+        let head = if let Some(rig) = &self.rig {
+            self.m.y.round() as i32 - rig.height(self.m.size)
         } else {
             (self.m.y - self.m.size * 0.875).round() as i32 + self.sprites.as_ref().map_or(0, |s| s.head)
         };

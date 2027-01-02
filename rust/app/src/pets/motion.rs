@@ -51,9 +51,9 @@ impl Species {
     pub fn tempo(&self) -> f64 {
         self.tempo
     }
-    /// The cat is alive between its drawings and does more than the others.
+    /// Alive between its drawings; the others have a picture for every moment.
     pub fn lively(&self) -> bool {
-        self.is("cat")
+        self.is("cat") || self.is("squirrel")
     }
     fn is(&self, id: &str) -> bool {
         self.id == id
@@ -522,7 +522,7 @@ impl Motion {
             if self.pose == Pose::Doze {
                 self.set_pose(Pose::Sleep);
                 self.action_left = 8.0 + self.random.part() * 12.0;
-            } else if self.pose == Pose::Sleep && self.kind.lively() {
+            } else if self.pose == Pose::Sleep && self.kind.is("cat") {
                 self.set_pose(Pose::Stretch);
                 self.action_left = 4.0;
             } else if matches!(self.pose, Pose::Groom | Pose::Sleep | Pose::Pet | Pose::Loaf | Pose::Knead | Pose::Sneak) {
@@ -592,7 +592,7 @@ impl Motion {
 
     /// Has the cat do something of its own, when it can.
     pub fn perform(&mut self, pose: Pose) -> bool {
-        let can = self.kind.lively() && !self.held && !self.sleeping && self.support.is_some() && self.jump_delay <= 0.0;
+        let can = self.kind.is("cat") && !self.held && !self.sleeping && self.support.is_some() && self.jump_delay <= 0.0;
         if can {
             self.vx = 0.0;
             self.goal = None;
@@ -685,7 +685,7 @@ impl Motion {
 
     fn pick_action(&mut self) {
         let kind = self.kind;
-        if kind.lively() {
+        if kind.is("cat") {
             return self.pick_cat_action();
         }
         let roll = self.random.part();

@@ -1089,7 +1089,7 @@ pub fn backup() -> Preferences {
     .unwrap_or_default()
 }
 pub fn check_backup(value: &Value) -> Result<Preferences> {
-    Preferences::from_backup(value, |kind, palette| art::palettes(kind).iter().any(|p| p.name == palette))
+    Preferences::from_backup(value, art::known)
 }
 pub fn restore(prefs: Preferences) -> Result<()> {
     change(|p| {

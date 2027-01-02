@@ -142,7 +142,7 @@ dependencies = [
 
 [[package]]
 name = "petcalendar"
-version = "5.0.4"
+version = "5.0.5"
 dependencies = [
  "miniz_oxide 0.8.9",
  "petcalendar-core",
@@ -155,7 +155,7 @@ dependencies = [
 
 [[package]]
 name = "petcalendar-core"
-version = "5.0.4"
+version = "5.0.5"
 dependencies = [
  "serde",
  "serde_json",

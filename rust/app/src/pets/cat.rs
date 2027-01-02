@@ -9,6 +9,8 @@ use std::arch::x86_64::*;
 use std::cell::RefCell;
 use std::f32::consts::PI;
 
+pub mod squirrel;
+
 pub const CELL: i32 = 157;
 /// The room around a drawing, for the tail and the paws.
 const W: usize = 260;
@@ -33,12 +35,12 @@ const WALK_TAIL: usize = DRAWINGS + 3;
 const SEATS: usize = DRAWINGS + 4;
 
 type Point = (f32, f32);
-/// Left, top, right, bottom.
-type Eye = [i32; 4];
-const SIT_EYE: &[Eye] = &[[111, 62, 128, 83]];
-const WALK_EYE: &[Eye] = &[[127, 69, 141, 86]];
-const LOW_EYE: &[Eye] = &[[111, 95, 127, 115]];
-const HELD_EYES: &[Eye] = &[[63, 34, 81, 52], [88, 34, 105, 52]];
+/// Left, top, right, bottom, and the column that tells the color of the lid on the right.
+type Eye = [i32; 5];
+const SIT_EYE: &[Eye] = &[[111, 62, 128, 83, 128]];
+const WALK_EYE: &[Eye] = &[[127, 69, 141, 86, 141]];
+const LOW_EYE: &[Eye] = &[[111, 95, 127, 115, 127]];
+const HELD_EYES: &[Eye] = &[[63, 34, 81, 52, 81], [88, 34, 105, 52, 105]];
 
 /// Something done while sitting: a drawing, for how long, how far it is moved, and where paw and head are.
 struct Key {
@@ -50,6 +52,14 @@ struct Key {
 }
 const fn key(drawing: usize, time: f32, right: f32, paw: Point, head: Point) -> Key {
     Key { drawing, time, right, paw, head }
+}
+/// Where things are between one of them and the next.
+struct Glide<'a> {
+    now: &'a Key,
+    /// The place of the paw, and how far paw and head are from where they were drawn.
+    at: Point,
+    paw: Point,
+    head: Point,
 }
 static KEYS: [Key; 7] = [
     key(20, 0.2, 10.0, (117.0, 98.0), (0.0, 0.0)),
@@ -152,7 +162,7 @@ impl Frame {
     /// As `sample`, for a place that is known to have four pixels around it.
     #[inline]
     fn inner(&self, x: f32, y: f32) -> Option<Dot> {
-        let (ix, iy) = (x as i32, y as i32);
+        let (ix, iy) = (floor(x), floor(y));
         let i = ((iy - self.area.y) * self.area.w + ix - self.area.x) as usize;
         let four = self.pixels.get(i..i + self.area.w as usize + 2)?;
         let (upper, lower) = ([four[0], four[1]], [four[four.len() - 2], four[four.len() - 1]]);
@@ -217,10 +227,10 @@ impl Frame {
     fn blink(&self, eyes: &[Eye], shut: f32) -> Frame {
         let mut to = Frame { area: self.area, pixels: self.pixels.clone() };
         let a = self.area;
-        for &[l, t, r, b] in eyes {
+        for &[l, t, r, b, beside] in eyes {
             let (middle, center) = (mix(t as f32, b as f32, 0.62), (l + r) as f32 / 2.0);
             for y in t..=b {
-                let (from, until) = (dot(self.at(l, y)), dot(self.at(r, y)));
+                let (from, until) = (dot(self.at(l, y)), dot(self.at(beside, y)));
                 for x in l + 1..r {
                     let part = (x - l) as f32 / (r - l) as f32;
                     let mut c: Dot = std::array::from_fn(|i| mix(from[i], until[i], part));
@@ -695,6 +705,7 @@ impl Chain {
 
 // ---- The cat ----
 pub struct Rig {
+    squirrel: bool,
     random: Random,
     time: f32,
     pose: Pose,
@@ -745,8 +756,24 @@ fn calm(p: Pose) -> bool {
 }
 
 impl Rig {
-    pub fn new(seed: u64) -> Rig {
+    pub fn new(seed: u64, species: &str) -> Rig {
+        let squirrel = species == "squirrel";
+        let of_cat = Rig::cat(seed);
+        if !squirrel {
+            return of_cat;
+        }
         Rig {
+            squirrel,
+            hang_spine: squirrel::hang_spine(),
+            // It looks around quickly, and its tail is heavy.
+            head: spring(260.0, 24.0),
+            tail: Chain { joints: vec![spring(40.0, 7.5); 6], pull: 60.0 },
+            ..of_cat
+        }
+    }
+    fn cat(seed: u64) -> Rig {
+        Rig {
+            squirrel: false,
             random: Random::new(seed),
             time: 0.0,
             pose: Pose::Idle,
@@ -890,10 +917,15 @@ impl Rig {
             self.ear.v += 9.0;
             self.far_ear = self.part() < 0.5;
             self.next_ear = t + 2.0 + self.part() * 5.0;
+            // A squirrel flicks its tail, too.
+            if self.squirrel && self.pose != Pose::Sleep {
+                let flick = if self.part() < 0.5 { 1.3 } else { -1.1 };
+                self.tail.joints.iter_mut().enumerate().for_each(|(i, s)| s.v += flick * i as f32 * 0.5);
+            }
         }
         if t > self.next_look {
             self.look = (self.part() - 0.5) * 0.13;
-            self.next_look = t + 1.5 + self.part() * 3.0;
+            self.next_look = t + if self.squirrel { 0.5 + self.part() * 2.2 } else { 1.5 + self.part() * 3.0 };
         }
         let head = match self.pose {
             Pose::Idle => self.watch.unwrap_or(self.look),
@@ -913,12 +945,18 @@ impl Rig {
         let walking = walks(self.pose);
         if walking {
             // The paws keep to the ground; only behind the toy the steps get longer.
-            self.gait = (self.gait + (self.vx.abs() / 43.3).min(2.8) * dt).fract();
+            self.gait = (self.gait
+                + (self.vx.abs() / if self.squirrel { squirrel::PACE } else { 43.3 }).min(if self.squirrel { 4.5 } else { 2.8 }) * dt)
+                .fract();
         }
         let quiet = 0.55 + 0.45 * (t * 0.43).sin() * (t * 0.29 + 1.0).sin();
         let gait = self.gait * 2.0 * PI;
         let sway = |u: f32| {
-            if walking {
+            if self.squirrel {
+                // Too large to swing as far as that of the cat.
+                let (far, turn) = if walking { (0.1, gait - u * 2.2) } else { (0.2 * quiet + 0.05, t * 1.8 - u * 2.0) };
+                far * u.powf(1.3) * turn.sin()
+            } else if walking {
                 0.2 * u.powf(1.3) * (gait - u * 2.2).sin()
             } else {
                 (0.34 * quiet + 0.08) * u.powf(1.5) * (t * 2.0 - u * 2.4).sin()
@@ -929,9 +967,13 @@ impl Rig {
         self.nod.step(dt, if walking { (gait * 2.0).sin() * 1.5 } else { 0.0 });
     }
 
-    /// The least empty rows above the head while it stands, in pixels of the screen.
-    pub fn height(k: f32) -> i32 {
-        ((GROUND - 29.0) * k).round() as i32
+    /// How many pixels of the screen one of a drawing is for a pet of that size.
+    pub fn scale(&self, size: f64) -> f32 {
+        size as f32 / if self.squirrel { squirrel::SHARE } else { SHARE }
+    }
+    /// How far its head is above the ground while it stands, in pixels of the screen.
+    pub fn height(&self, size: f64) -> i32 {
+        ((GROUND - if self.squirrel { squirrel::TOP } else { 29.0 }) * self.scale(size)).round() as i32
     }
     /// Draws it into a picture that belongs at the returned distance from its place.
     pub fn draw(&self, drawings: &[Frame], direction: i32, picture: Option<Picture>) -> (Picture, (i32, i32)) {
@@ -949,6 +991,9 @@ impl Rig {
     }
 
     fn paint(&self, out: &mut Paper, drawings: &[Frame]) {
+        if self.squirrel {
+            return self.paint_squirrel(out, drawings);
+        }
         const ALL: [i32; 4] = [-10, -20, CELL + 10, CELL + 4];
         let (t, a) = (self.time, self.age);
         if self.pose == Pose::Held || self.dropped && a < 0.09 {
@@ -1122,17 +1167,17 @@ impl Rig {
         out.bend(&drawings[SIT_TAIL], &self.sit_spine, base, |u| self.tail.at(u), 14.0);
     }
 
-    /// Plays the drawings of something done while sitting. Paw and head glide from one to the next.
-    fn act(&self, out: &mut Paper, drawings: &[Frame], order: &[usize], tall: f32, wide: f32) {
+    /// Which of the drawings of something done while sitting it is now. Paw and head glide from one to the next.
+    fn glide<'a>(&self, keys: &'a [Key], order: &[usize]) -> Glide<'a> {
         const GLIDE: f32 = 0.075;
-        let round: f32 = order.iter().map(|k| KEYS[*k].time).sum();
+        let round: f32 = order.iter().map(|k| keys[*k].time).sum();
         let (mut t, mut i) = (self.age % round, 0);
-        while i + 1 < order.len() && t >= KEYS[order[i]].time {
-            t -= KEYS[order[i]].time;
+        while i + 1 < order.len() && t >= keys[order[i]].time {
+            t -= keys[order[i]].time;
             i += 1;
         }
         let n = order.len();
-        let (now, next, last) = (&KEYS[order[i]], &KEYS[order[(i + 1) % n]], &KEYS[order[(i + n - 1) % n]]);
+        let (now, next, last) = (&keys[order[i]], &keys[order[(i + 1) % n]], &keys[order[(i + n - 1) % n]]);
         let (other, part) = if t < GLIDE && self.age >= now.time {
             (last, 1.0 - smooth(0.0, 1.0, t / GLIDE * 0.5 + 0.5))
         } else if t > now.time - GLIDE {
@@ -1140,12 +1185,19 @@ impl Rig {
         } else {
             (now, 0.0)
         };
-        let paw = ((other.paw.0 + other.right - now.paw.0 - now.right) * part, (other.paw.1 - now.paw.1) * part);
+        let to = (other.paw.0 + other.right - now.paw.0 - now.right, other.paw.1 - now.paw.1);
+        // That far away it is the other paw.
+        let same = if to.0.hypot(to.1) < 26.0 { part } else { 0.0 };
+        let paw = (to.0 * same, to.1 * same);
         let head = ((other.head.0 - now.head.0) * part, (other.head.1 - now.head.1) * part);
-        let at = (now.paw.0 + now.right + paw.0, now.paw.1 + paw.1);
+        Glide { now, at: (now.paw.0 + now.right + paw.0, now.paw.1 + paw.1), paw, head }
+    }
+    fn act(&self, out: &mut Paper, drawings: &[Frame], order: &[usize], tall: f32, wide: f32) {
+        let Glide { now, at, paw, head } = self.glide(&KEYS, order);
+        let seat = SEATS + KEYS.iter().position(|k| k.drawing == now.drawing).unwrap_or(0);
         let breath = 1.0 + 0.012 * (0.5 + 0.5 * (self.time * 2.5).sin());
         self.sit_tail(out, drawings, tall, wide);
-        out.warp(&drawings[SEATS + order[i]], [-10, -20, CELL + 20, CELL + 4], |x, y| {
+        out.warp(&drawings[seat], [-10, -20, CELL + 20, CELL + 4], |x, y| {
             let (x, y) = (90.0 + (x - 90.0) / wide, GROUND - (GROUND - y) / (tall * breath));
             let p = 1.0 - smooth(10.0, 24.0, (x - at.0).hypot(y - at.1));
             let h = (1.0 - smooth(84.0, 97.0, y)) * (1.0 - p);
@@ -1370,10 +1422,10 @@ fn pixel(d: &Dot) -> u32 {
     }
 }
 
-/// The sitting cat for a window, with its feet where those of the other pets are.
-pub fn portrait(drawings: &[Frame], size: i32) -> Frame {
-    let mut rig = Rig::new(1);
-    rig.k = size as f32 / SHARE;
+/// The sitting pet for a window, with its feet where those of the other pets are.
+pub fn portrait(species: &str, drawings: &[Frame], size: i32) -> Frame {
+    let mut rig = Rig::new(1, species);
+    rig.k = rig.scale(size.into());
     let (mut picture, (left, top)) = rig.draw(drawings, 1, None);
     let (w, h) = (picture.w, picture.h);
     let area = Rect::new(0, 0, size, size);
@@ -1393,7 +1445,7 @@ pub const SHARE: f32 = 170.29;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pets::art::{cat_sprites, palettes};
+    use crate::pets::art::{drawings, palettes};
     use crate::pets::motion::{find, Surface};
     use std::rc::Rc;
     use std::time::Instant;
@@ -1422,9 +1474,14 @@ mod tests {
         Pose::Drink,
     ];
 
-    fn standing(size: f64) -> Motion {
+    /// What the squirrel does.
+    const SQUIRREL: [Pose; 10] =
+        [Pose::Idle, Pose::Walk, Pose::Groom, Pose::Sleep, Pose::Crouch, Pose::Rise, Pose::Fall, Pose::Land, Pose::Held, Pose::Pet];
+    const BOTH: [(&str, &[Pose]); 2] = [("cat", &ALL), ("squirrel", &SQUIRREL)];
+
+    fn standing(species: &str, size: f64) -> Motion {
         let floor = Surface { id: (-1, 0), anchor: 0.0, left: 0.0, right: 1920.0, y: 1040.0, floor: true };
-        let mut m = Motion::new(3, find("cat").unwrap());
+        let mut m = Motion::new(3, find(species).unwrap());
         m.set_world(Rc::new(vec![floor.clone()]), Rc::new(vec![Rect::new(0, 0, 1920, 1040)]));
         m.size = size;
         m.reset(500.0, &floor);
@@ -1434,13 +1491,18 @@ mod tests {
     /// Set `PETCAL_CAT_PICTURES` to a folder to look at them.
     #[test]
     fn every_pose_is_whole_at_every_moment() {
-        let drawings = cat_sprites(&palettes("cat")[0]).unwrap().frames;
+        for (species, poses) in BOTH {
+            poses_are_whole(species, poses);
+        }
+    }
+    fn poses_are_whole(species: &str, poses: &[Pose]) {
+        let drawings = drawings(species, &palettes(species)[0]).unwrap().frames;
         let folder = std::env::var_os("PETCAL_CAT_PICTURES").map(std::path::PathBuf::from);
         for size in [96.0, 64.0, 288.0] {
-            let k = size as f32 / SHARE;
-            let mut rig = Rig::new(5);
-            let mut m = standing(size);
-            for pose in ALL {
+            let mut rig = Rig::new(5, species);
+            let k = rig.scale(size);
+            let mut m = standing(species, size);
+            for &pose in poses {
                 let (mut strip, mut slowest, mut one) = (Vec::new(), 0.0f64, (0, 0));
                 for i in 0..if size == 96.0 { 60 } else { 6 } {
                     let long = matches!(pose, Pose::Catch | Pose::Roll | Pose::Drink);
@@ -1453,6 +1515,7 @@ mod tests {
                     };
                     m.pose = pose;
                     m.vx = match pose {
+                        Pose::Walk if species == "squirrel" => 88.0 * size / 96.0,
                         Pose::Walk => 44.0 * size / 96.0,
                         Pose::Sneak => 18.0 * size / 96.0,
                         _ => 0.0,
@@ -1467,7 +1530,7 @@ mod tests {
                     let (w, h) = one;
                     let pixels = picture.pixels();
                     let seen = pixels.iter().filter(|p| **p >> 24 > 128).count() as f32 / k / k;
-                    assert!((3500.0..11000.0).contains(&seen), "{pose:?} {seen}");
+                    assert!((3500.0..16000.0).contains(&seen), "{pose:?} {seen}");
                     let edge = (0..w).any(|x| pixels[x] >> 24 > 0 || pixels[(h - 1) * w + x] >> 24 > 0)
                         || (0..h).any(|y| pixels[y * w] >> 24 > 0 || pixels[y * w + w - 1] >> 24 > 0);
                     assert!(!edge, "{pose:?} is cut off");
@@ -1479,11 +1542,11 @@ mod tests {
                         strip.push(pixels.to_vec());
                     }
                 }
-                println!("{size} {pose:?}: {:.2} ms", slowest * 1000.0);
+                println!("{species} {size} {pose:?}: {:.2} ms", slowest * 1000.0);
                 if let Some(folder) = &folder {
                     let mut raw = Vec::new();
                     strip.iter().flatten().for_each(|p| raw.extend(p.to_be_bytes()));
-                    std::fs::write(folder.join(format!("{size}-{pose:?}-{}-{}.raw", one.0, one.1)), raw).unwrap();
+                    std::fs::write(folder.join(format!("{species}-{size}-{pose:?}-{}-{}.raw", one.0, one.1)), raw).unwrap();
                 }
             }
         }
@@ -1493,8 +1556,9 @@ mod tests {
     fn every_coat_is_a_different_one() {
         let folder = std::env::var_os("PETCAL_CAT_PICTURES").map(std::path::PathBuf::from);
         let mut seen: Vec<Vec<u32>> = Vec::new();
-        for (i, palette) in palettes("cat").iter().enumerate() {
-            let mut picture = portrait(&cat_sprites(palette).unwrap().frames, 192);
+        for (i, (species, palette)) in BOTH.iter().flat_map(|b| palettes(b.0).into_iter().map(|p| (b.0, p))).enumerate() {
+            let palette = &palette;
+            let mut picture = portrait(species, &drawings(species, palette).unwrap().frames, 192);
             if let Some(folder) = &folder {
                 let raw: Vec<u8> = picture.pixels.iter().flat_map(|p| p.to_be_bytes()).collect();
                 std::fs::write(folder.join(format!("coat{i}-Coat-192-192.raw")), raw).unwrap();
@@ -1506,7 +1570,7 @@ mod tests {
 
     #[test]
     fn it_turns_to_a_pointer_behind_it_but_not_to_one_far_away() {
-        let (mut rig, m) = (Rig::new(1), standing(96.0));
+        let (mut rig, m) = (Rig::new(1, "cat"), standing("cat", 96.0));
         rig.step(&m, 0.1, 96.0 / SHARE);
         assert!(rig.notice(&m, (380, 1000)));
         assert!(!rig.notice(&m, (640, 1000)) && rig.watch.is_some());
@@ -1516,11 +1580,16 @@ mod tests {
     /// Drawing in small squares is a shortcut, which must not be seen.
     #[test]
     fn squares_look_like_point_by_point() {
-        let drawings = cat_sprites(&palettes("cat")[0]).unwrap().frames;
+        for (species, poses) in BOTH {
+            squares_are_exact(species, poses);
+        }
+    }
+    fn squares_are_exact(species: &str, poses: &[Pose]) {
+        let drawings = drawings(species, &palettes(species)[0]).unwrap().frames;
         let (k, mut quick, mut exact) = (1.0, Paper::new(), Paper::new());
         exact.even = -1.0;
-        for pose in ALL {
-            let (mut rig, mut m) = (Rig::new(5), standing(f64::from(SHARE)));
+        for &pose in poses {
+            let (mut rig, mut m) = (Rig::new(5, species), standing(species, f64::from(SHARE)));
             let (mut off, mut all) = (0, 0);
             for i in 0..40 {
                 (m.pose, m.vy) = (pose, if pose == Pose::Rise { -300.0 } else { 200.0 });
@@ -1536,7 +1605,7 @@ mod tests {
                     off += usize::from(a.iter().zip(b).any(|(a, b)| (a - b).abs() > 8.0));
                 }
             }
-            println!("{pose:?}: {off} of {all}");
+            println!("{species} {pose:?}: {off} of {all}");
             assert!(off * 2000 <= all, "{pose:?}: {off} of {all} pixels are different");
         }
     }

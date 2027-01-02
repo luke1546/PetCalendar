@@ -17,7 +17,7 @@ pub struct Palette {
     pub name: &'static str,
     /// None leaves the pictures as they are.
     pub fur: Option<Color>,
-    /// More than one color, for cats only. `fur` is then the color of what they say.
+    /// More than one color, for cats and squirrels. `fur` is then the color of what they say.
     special: Option<&'static Special>,
 }
 /// A coat that goes from one color to the next, from the ears down to the paws.
@@ -67,9 +67,25 @@ static SPECIAL: [Special; 10] = [
     special("용암", 0xff7a2a, &[0x4a3a40, 0x40303a], Some(0xff7a2a), None),
     special("네온", 0x3df0c8, &[0x2b3a48, 0x24303e], Some(0x3df0c8), None),
 ];
+/// Those of the squirrel. Its cream parts stay as they are, so its colors are a little stronger.
+static SQUIRREL: [Special; 12] = [
+    special("오로라", 0xa58bf0, &[0x6fe3c1, 0x67b7ee, 0xa58bf0, 0xf09ad0], None, None),
+    special("노을", 0xff9468, &[0xffd071, 0xff9468, 0xe0688f, 0x8a64b8], None, None),
+    special("바다", 0x4fb2e0, &[0x9be8ec, 0x4fb2e0, 0x3a72c4], None, None),
+    special("무지개", 0x86dc97, &[0xff8f8f, 0xffc56e, 0xf3ea7a, 0x86dc97, 0x7fbcf5, 0xb794f0], None, None),
+    special("솜사탕", 0xd9b8ff, &[0xffb3d9, 0xd9b8ff, 0x9fdcff], None, None),
+    special("딸기우유", 0xffa3c0, &[0xffd6e2, 0xffb5cb, 0xff9dbb], Some(0xe85a86), None),
+    special("황금", 0xfad64a, &[0xfff06a, 0xfdd835, 0xf5b81c], Some(0xc9780a), Some(0xfffbd0)),
+    special("단풍", 0xff7a32, &[0xffc23d, 0xff7a32, 0xd1362f], Some(0x8c1f2b), None),
+    special("에메랄드", 0x2fc98a, &[0x8ff0b0, 0x2fc98a, 0x0f8f74], Some(0x0b5a50), Some(0xd8ffe6)),
+    special("은하수", 0x9fb8ff, &[0x35306f, 0x2b3f86, 0x5a3a90], Some(0x9fb8ff), None),
+    special("용암", 0xff7a2a, &[0x5a464c, 0x4a3842], Some(0xff7a2a), None),
+    special("네온", 0x3df0c8, &[0x2f4150, 0x283644], Some(0x3df0c8), None),
+];
 
 pub fn palettes(species: &str) -> Vec<Palette> {
-    let with = |first| [plain(first)].into_iter().chain(COATS).collect();
+    let with = |first| -> Vec<Palette> { [plain(first)].into_iter().chain(COATS).collect() };
+    let more = |all: &'static [Special]| all.iter().map(|s| Palette { name: s.name, fur: Some(Color(s.fur)), special: Some(s) });
     match species {
         "dog" => vec![plain("하양")],
         "alpaca" => vec![dyed("하양", 0xfafaf6)],
@@ -85,15 +101,17 @@ pub fn palettes(species: &str) -> Vec<Palette> {
                 dyed("복숭아 골드", 0xe8b07a),
                 dyed("별빛 사파이어", 0x5580bf),
             ];
-            dreams.into_iter().chain(COATS[..3].iter().copied()).collect()
+            dreams.into_iter().chain(COATS[..3].iter().copied()).chain(more(&SQUIRREL)).collect()
         }
-        "redPanda" => with("적갈색"),
-        "cat" => {
-            let more = SPECIAL.iter().map(|s| Palette { name: s.name, fur: Some(Color(s.fur)), special: Some(s) });
-            with("치즈").into_iter().chain(more).collect()
-        }
+        "redPanda" => vec![plain("적갈색")],
+        "cat" => with("치즈").into_iter().chain(more(&SPECIAL)).collect(),
         _ => with("치즈"),
     }
+}
+
+/// Whether a backup may have a pet of that color. Red pandas had more colors up to 5.0.4; they come back in the one left.
+pub fn known(species: &str, name: &str) -> bool {
+    palettes(species).iter().any(|p| p.name == name) || species == "redPanda" && COATS.iter().any(|p| p.name == name)
 }
 
 /// Colors that no new cat has, because a special one is much like them. Those that have one keep it.
@@ -149,24 +167,6 @@ impl<T: Copy + PartialEq> Bag<T> {
 fn dye(kind: &Species, fur: Color, [r, g, b]: [f64; 3]) -> Option<[f64; 3]> {
     let [fr, fg, fb] = [16, 8, 0].map(|s| f64::from(fur.0 >> s & 255));
     let light = r * 0.30 + g * 0.59 + b * 0.11;
-    if kind.id == "redPanda" {
-        // Its dark limbs and the marks in its face have the hue of the coat.
-        let saturation = if r == 0.0 { 0.0 } else { (r - g.min(b)) / r };
-        let warm = r > g * 1.10 && g > b * 1.02 && saturation > if light > 110.0 { 0.45 } else { 0.30 };
-        if !warm || light < 14.0 {
-            return None;
-        }
-        return Some([fr, fg, fb].map(|f| {
-            let dark = 12.0 + f * 0.22;
-            if light < 65.0 {
-                9.0 + (dark - 9.0) * ((light - 14.0) / 51.0).max(0.0)
-            } else if light < 145.0 {
-                dark + (f - dark) * (light - 65.0) / 80.0
-            } else {
-                f + (255.0 - f) * ((light - 145.0) / 150.0).min(0.65)
-            }
-        }));
-    }
     let coat = if kind.neutral {
         light >= 65.0 && !(r > g * 1.22 && r > b * 1.2)
     } else {
@@ -188,36 +188,50 @@ fn blend(a: [f64; 3], b: [f64; 3], part: f64) -> [f64; 3] {
 }
 impl Special {
     /// The color of the coat that far down, from 0 to 1, where the drawing is that light.
-    fn color(&self, down: f64, light: f64) -> [f64; 3] {
+    /// `face` is 1 at the eyes and the mouth, whose lines are no stripes.
+    fn color(&self, squirrel: bool, down: f64, light: f64, face: f64) -> [f64; 3] {
         let part = |from: f64, to: f64| {
             let v = ((light - from) / (to - from)).clamp(0.0, 1.0);
             v * v * (3.0 - 2.0 * v)
         };
+        // The stripes of the squirrel are darker than those of the cat.
+        let (bright, [a, b, c, d], full, glow) = if squirrel {
+            (1.12, [48.0, 66.0, 90.0, 112.0], 78.0, (150.0, 185.0))
+        } else {
+            (1.0, [82.0, 112.0, 128.0, 154.0], 118.0, (165.0, 205.0))
+        };
         let last = self.coat.len() - 1;
         let at = down.clamp(0.0, 1.0) * last as f64;
         let i = (at as usize).min(last - 1);
-        let mut color = blend(channels(self.coat[i]), channels(self.coat[i + 1]), at - i as f64).map(|v| v * light / 170.0);
+        let mut color = blend(channels(self.coat[i]), channels(self.coat[i + 1]), at - i as f64).map(|v| v * bright * light / 170.0);
         if let Some(stripes) = self.stripes {
             // Darker than the coat, but lighter than the way to an outline.
-            let stripe = part(82.0, 112.0) * (1.0 - part(128.0, 154.0));
-            color = blend(color, channels(stripes).map(|v| v * (light / 118.0).min(1.15)), stripe);
+            let stripe = part(a, b) * (1.0 - part(c, d)) * (1.0 - face);
+            color = blend(color, channels(stripes).map(|v| v * (light / full).min(1.15)), stripe);
         }
         if let Some(shine) = self.shine {
-            color = blend(color, channels(shine), part(165.0, 205.0) * 0.75);
+            color = blend(color, channels(shine), part(glow.0, glow.1) * 0.75);
         }
         color
     }
 }
 
-/// The cat's outlines are soft: the brown between a line and the coat is dyed in part.
-fn dye_softly(palette: &Palette, fur: Color, down: f64, c: [f64; 3]) -> [f64; 3] {
+/// The outlines of the lively ones are soft: the brown between a line and the coat is dyed in part.
+fn dye_softly(palette: &Palette, squirrel: bool, fur: Color, down: f64, face: f64, c: [f64; 3]) -> [f64; 3] {
     let [r, g, b] = c;
     let part = |v: f64, from: f64, to: f64| ((v - from) / (to - from)).clamp(0.0, 1.0);
     // White paws and the pink of ears and nose are not that orange.
     let coat = part(r, 45.0, 90.0) * part(r - b, 25.0, 55.0) * part(g / b.max(1.0), 1.17, 1.27) * part(r / g.max(1.0), 1.10, 1.18);
     // Orange as the dye knows it, so that every shade of the coat counts.
     let light = r * 0.30 + g * 0.59 + b * 0.11;
-    let to = palette.special.map_or_else(|| channels(fur.0).map(|f| f * (light / 170.0)), |s| s.color(down, light));
+    let coat = if squirrel {
+        // The stripes on its back and its outlines belong to the coat, the blush on its cheeks does not.
+        let dark = part(r, 45.0, 80.0) * part(r / g.max(1.0), 1.15, 1.3) * (1.0 - part(light, 120.0, 150.0));
+        (coat * (1.0 - part(r, 228.0, 242.0))).max(dark)
+    } else {
+        coat
+    };
+    let to = palette.special.map_or_else(|| channels(fur.0).map(|f| f * (light / 170.0)), |s| s.color(squirrel, down, light, face));
     blend(c, to, coat)
 }
 
@@ -330,40 +344,74 @@ impl Sheet {
 }
 
 /// Where the colors of a special coat begin and end in a drawing.
-const EARS: i32 = 35;
-const PAWS: i32 = 132;
+const CAT_COAT: (i32, i32) = (35, 132);
+const SQUIRREL_COAT: (i32, i32) = (30, 160);
 
-/// The drawings of the cat in one color.
-pub fn cat_sprites(palette: &Palette) -> Option<Sprites> {
-    let sheet = Pixmap::decode_png(include_bytes!("cat.png")).ok()?;
+/// The drawings of a lively pet in one color.
+pub fn drawings(species: &str, palette: &Palette) -> Option<Sprites> {
+    let squirrel = species == "squirrel";
+    let file: &[u8] = if squirrel { include_bytes!("squirrel.png") } else { include_bytes!("cat.png") };
+    let sheet = Pixmap::decode_png(file).ok()?;
+    let (cell_w, cell_h) = if squirrel { cat::squirrel::SHEET } else { (cat::CELL, cat::CELL) };
+    let (ears, paws) = if squirrel { SQUIRREL_COAT } else { CAT_COAT };
     let (width, source) = (sheet.width() as i32, sheet.pixels());
     let one = |n: usize| {
-        let (left, top) = (n as i32 % 8 * cat::CELL, n as i32 / 8 * cat::CELL);
+        let (left, top) = (n as i32 % 8 * cell_w, n as i32 / 8 * cell_h);
         let at = |x: i32, y: i32| source[((top + y) * width + left + x) as usize];
         let mut area: Option<Rect> = None;
-        for y in 0..cat::CELL {
-            for x in (0..cat::CELL).filter(|x| at(*x, y).alpha() > 0) {
+        for y in 0..cell_h {
+            for x in (0..cell_w).filter(|x| at(*x, y).alpha() > 0) {
                 let dot = Rect::new(x, y, 1, 1);
                 area = Some(area.map_or(dot, |a| a.union(dot)));
             }
         }
         let area = area.unwrap_or_default();
+        // Only the eyes and the nose of the squirrel are black.
+        let mut face = vec![0.0f64; (cell_w * cell_h) as usize];
+        if squirrel && palette.special.is_some_and(|s| s.stripes.is_some()) {
+            for (x, y) in (0..cell_h).flat_map(|y| (0..cell_w).map(move |x| (x, y))) {
+                let c = at(x, y);
+                let light = f64::from(c.red()) * 0.30 + f64::from(c.green()) * 0.59 + f64::from(c.blue()) * 0.11;
+                if c.alpha() < 200 || light > 36.0 {
+                    continue;
+                }
+                for (i, j) in ((y - 8).max(0)..(y + 9).min(cell_h)).flat_map(|j| ((x - 8).max(0)..(x + 9).min(cell_w)).map(move |i| (i, j)))
+                {
+                    let near = (3.0 - f64::from(i - x).hypot(f64::from(j - y)) / 3.0).clamp(0.0, 1.0);
+                    let spot = &mut face[(j * cell_w + i) as usize];
+                    *spot = spot.max(near);
+                }
+            }
+        }
         let color = |x, y| {
             let c = at(x, y);
             let alpha = u32::from(c.alpha());
             let mut color = [c.red(), c.green(), c.blue()].map(u32::from);
             if let Some(fur) = palette.fur.filter(|_| alpha > 0) {
                 let straight = color.map(|v| f64::from((v * 255 / alpha).min(255)));
-                color = dye_softly(palette, fur, f64::from(y - EARS) / f64::from(PAWS - EARS), straight)
-                    .map(|v| v.clamp(0.0, 255.0) as u32 * alpha / 255);
+                color = dye_softly(
+                    palette,
+                    squirrel,
+                    fur,
+                    f64::from(y - ears) / f64::from(paws - ears),
+                    face[(y * cell_w + x) as usize],
+                    straight,
+                )
+                .map(|v| v.clamp(0.0, 255.0) as u32 * alpha / 255);
             }
             alpha << 24 | color[0] << 16 | color[1] << 8 | color[2]
         };
         let pixels = (area.y..area.bottom()).flat_map(|y| (area.x..area.right()).map(move |x| (x, y))).map(|(x, y)| color(x, y)).collect();
         Frame { area, pixels }
     };
-    let mut frames: Vec<Frame> = (0..cat::DRAWINGS).map(one).collect();
-    cat::parts(&mut frames);
+    let count = if squirrel { cat::squirrel::DRAWINGS } else { cat::DRAWINGS };
+    let mut frames: Vec<Frame> = (0..count).map(one).collect();
+    if squirrel {
+        let (dx, dy) = cat::squirrel::SHIFT;
+        frames.iter_mut().for_each(|f| (f.area.x, f.area.y) = (f.area.x - dx as i32, f.area.y - dy as i32));
+    } else {
+        cat::parts(&mut frames);
+    }
     Some(Sprites { size: cat::CELL, frames, head: 0 })
 }
 
@@ -405,7 +453,7 @@ impl Art {
                 let Some(kind) = find(id) else { continue };
                 if kind.lively() {
                     for key in keys {
-                        if let Some(sprites) = palettes(id).iter().find(|p| p.name == key.1).and_then(cat_sprites) {
+                        if let Some(sprites) = palettes(id).iter().find(|p| p.name == key.1).and_then(|p| drawings(id, p)) {
                             arrived(key, sprites);
                         }
                     }
@@ -459,7 +507,7 @@ pub fn portrait(g: &Canvas, species: &str, r: Rect) {
         let kind = find(species)?;
         let palette = &palettes(species)[0];
         let frame = if kind.lively() {
-            cat::portrait(&cat_sprites(palette)?.frames, r.w)
+            cat::portrait(species, &drawings(species, palette)?.frames, r.w)
         } else {
             Sheet::open(kind.asset)?.frame(0, r.w, kind, palette)
         };
@@ -568,9 +616,23 @@ mod tests {
         for name in RETIRED {
             let has = |all: Vec<Palette>| all.iter().any(|p| p.name == name);
             assert!(has(palettes("cat")) && !has(new_palettes("cat")), "{name}");
-            assert!(has(new_palettes("redPanda")), "{name}");
         }
-        assert_eq!(new_palettes("cat").len(), 17);
+        assert_eq!((new_palettes("cat").len(), palettes("redPanda").len()), (17, 1));
+        assert_eq!(new_palettes("squirrel").len(), 22);
+    }
+
+    #[test]
+    fn backups_with_removed_colors_are_still_read() {
+        let backup = |species: &str, palette: &str| {
+            let value =
+                serde_json::json!({"enabled": true, "pets": [{"species": species, "palette": palette, "name": "보리", "affinity": 7}]});
+            crate::pets::check_backup(&value).map(|p| (p.pets[0].name.clone(), p.pets[0].affinity))
+        };
+        for p in COATS {
+            assert_eq!(backup("redPanda", p.name).unwrap(), ("보리".into(), 7), "{}", p.name);
+        }
+        assert!(backup("redPanda", "적갈색").is_ok() && backup("cat", "분홍").is_ok() && backup("squirrel", "네온").is_ok());
+        assert!(backup("redPanda", "없는 색").is_err() && backup("dog", "크림").is_err());
     }
 
     #[test]

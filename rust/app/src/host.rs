@@ -1,5 +1,5 @@
 //! The main window: creation, messages, its frameless border and the message loop.
-use crate::app::{After, App, TIMER_CLOCK, WM_SAVED};
+use crate::app::{After, App, Saved, TIMER_CLOCK, WM_SAVED};
 use crate::automation;
 use crate::canvas::Rect;
 use crate::edit;
@@ -7,6 +7,7 @@ use crate::shell;
 use crate::theme::px;
 use petcalendar_core::Result;
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use windows::core::{w, PCWSTR};
@@ -65,6 +66,8 @@ pub fn run_across(work: impl FnOnce() + Send + 'static) {
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    /// Saves that ended and the app has not heard of yet, in their order.
+    static SAVED: RefCell<VecDeque<Saved>> = const { RefCell::new(VecDeque::new()) };
     /// The text box that had the keyboard when the window was left.
     static LEFT_IN: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
 }
@@ -85,6 +88,29 @@ pub fn with<T>(work: impl FnOnce(&mut App) -> T) -> Option<T> {
         }
     }
     Some(result)
+}
+
+/// The app is there, but may be in use.
+fn running() -> bool {
+    APP.with(|a| a.try_borrow().map_or(true, |a| a.is_some()))
+}
+
+/// Tells the app which saves ended. While it is busy they wait: without this the change would never be
+/// shown, and the app would take itself to be saving for good.
+fn finish_saves(hwnd: HWND) {
+    while SAVED.with_borrow(|s| !s.is_empty()) {
+        let told = with(|app| {
+            if let Some(saved) = SAVED.with_borrow_mut(VecDeque::pop_front) {
+                app.saved(saved);
+            }
+        });
+        if told.is_none() {
+            if running() {
+                let _ = unsafe { PostMessageW(Some(hwnd), WM_SAVED, WPARAM(0), LPARAM(0)) };
+            }
+            return;
+        }
+    }
 }
 
 /// Saves what is left and closes.
@@ -337,14 +363,17 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             zero
         }
         WM_SAVED => {
-            let saved = unsafe { Box::from_raw(l.0 as *mut crate::app::Saved) };
-            with(|app| app.saved(*saved));
+            if l.0 != 0 {
+                let saved = unsafe { Box::from_raw(l.0 as *mut Saved) };
+                SAVED.with_borrow_mut(|s| s.push_back(*saved));
+            }
+            finish_saves(hwnd);
             zero
         }
         WM_CALL => {
             let mut work = Some(unsafe { Box::from_raw(l.0 as *mut Call) });
             with(|app| work.take().map(|w| w(app)));
-            if let Some(work) = work.filter(|_| APP.with(|a| a.try_borrow().map_or(true, |a| a.is_some()))) {
+            if let Some(work) = work.filter(|_| running()) {
                 // Busy: once more in a moment.
                 post::<Call>(WM_CALL, *work);
             }

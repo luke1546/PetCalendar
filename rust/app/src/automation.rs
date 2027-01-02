@@ -12,7 +12,7 @@ use petcalendar_core::{AppError, Result};
 use serde_json::{json, Map, Value};
 use std::io::{BufRead, Write};
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::{GdiFlush, UpdateWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, VIRTUAL_KEY};
@@ -180,6 +180,21 @@ fn command(hwnd: HWND, request: &Value) -> Result<Option<Value>> {
                 "menu" => app.menu(x, y),
                 "wheel" => app.wheel(x, y, number("delta").unwrap_or(-120)),
                 _ => app.moved(x, y),
+            });
+            json!({})
+        }
+        // Keeps the app busy while messages come in, as a program that reads the screen can.
+        "busy" => {
+            let until = Instant::now() + Duration::from_millis(number("ms").unwrap_or(200) as u64);
+            with(|_| {
+                let mut m = MSG::default();
+                while Instant::now() < until {
+                    if unsafe { PeekMessageW(&mut m, None, 0, 0, PM_REMOVE) }.as_bool() {
+                        unsafe { DispatchMessageW(&m) };
+                    } else {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                }
             });
             json!({})
         }

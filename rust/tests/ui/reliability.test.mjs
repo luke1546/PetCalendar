@@ -131,6 +131,19 @@ test('the D-day list is used with keys, wheel and mouse', withApp({
   assert.equal(await pinned(), 'd00');
 }));
 
+test('a save that ends while the app is busy is not lost', withApp({ files: noPets, state: { events: [event('a', today), event('b', day(1))] } }, async app => {
+  const pinned = async () => (await app.state()).events.find(e => e.pinned)?.id;
+  for (const id of ['a', 'b']) {
+    await app.key('T');
+    if (id === 'b') await app.key(KEYS.right);
+    const t = await app.find(new RegExp(`^Event .*"${id}".*Flag`));
+    await app.pointer('move', t.cx, t.cy); await app.pointer('down', t.cx, t.cy);
+    await Promise.all([app.pointer('up', t.cx, t.cy), app.send('busy', { ms: 300 })]);
+    await app.until(s => s.events.some(e => e.id === id && e.pinned), `choosing ${id}`);
+    assert.equal(await pinned(), id);
+  }
+}));
+
 test('new schedules from the list of coming days start inside it', withApp({ files: noPets, state: { events: [event('a', today)] } }, async app => {
   for (const [offset, start] of [[0, 0], [6, 6], [7, 0], [-1, 0]]) {
     await app.key('T');
